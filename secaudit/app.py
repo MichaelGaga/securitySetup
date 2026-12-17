@@ -41,7 +41,7 @@ def selftest() -> int:
             assert resource(f).exists(), f"{f} missing"
 
         store = Store()
-        client = {"name": "Self-test", "email_domain": "github.com", "emails": []}
+        client = {"name": "Self-test", "email_domain": "github.com", "emails": ["test@example.com"]}
         store.save_client({**store.client("Self-test"), **client})
         store.settings["client"] = "Self-test"
         store.save_settings()
@@ -67,6 +67,8 @@ def selftest() -> int:
                      f" · {len(m['network']['open_from_internet'])} open from internet")
         lines.append("Listening ports: " + ", ".join(str(x.get("port")) for x in (facts.get("listening") or [])[:20]))
         lines.append("Wi-Fi/net: " + json.dumps(facts.get("net"))[:400])
+        lines.append("Email records: " + "; ".join(f"{r['label']}: {r['value']}" for r in m["network"].get("dns_rows", [])))
+        lines.append("Breach check: " + "; ".join(f"{a['name']}: {a['breach_text']}" for a in m["accounts"] if a["kind"] == "email"))
         pu = facts.get("pending_updates")
         lines.append(f"Pending updates: {'not read' if not pu else len(pu.get('updates') or [])}")
         lines.append(f"Score {m['score']['score']} ({m['score']['grade']}) · {m['score']['open']} findings: {m['score']['counts']}")

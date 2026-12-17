@@ -175,7 +175,13 @@ def scan(ip: str, prefix: int, gateway: Optional[str], my_mac: str = "",
             if n % 16 == 0:
                 progress(f"Looking for devices on {net}", n / max(1, len(hosts)) * 0.6)
     macs = neighbours()
-    alive |= {h for h in macs if h in set(hosts)}
+    # Some networks (cloud and some mesh systems) answer for every address with one shared
+    # hardware address. Those entries aren't real devices unless they also answered a ping.
+    counts: Dict[str, int] = {}
+    for m in macs.values():
+        counts[m] = counts.get(m, 0) + 1
+    in_range = set(hosts)
+    alive |= {h for h, m in macs.items() if h in in_range and counts[m] <= 3}
     alive.add(ip)
     if gateway:
         alive.add(gateway)
