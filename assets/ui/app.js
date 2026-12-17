@@ -419,6 +419,7 @@ function guideTick() {
     if (r.left < 300) { x = r.right + 18; y = Math.max(12, r.top - 10); }           // sidebar: to the right
     else if (y + bh > H - 10) { y = r.top - bh - 16; }
     if (x + bw > W - 12) x = W - bw - 12;
+    if (y + bh > H - 12) y = H - bh - 12;   // keep it on screen
     if (y < 10) y = 10;
     bub.style.left = `${x}px`; bub.style.top = `${y}px`;
   } else {
