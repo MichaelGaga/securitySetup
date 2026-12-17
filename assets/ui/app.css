@@ -199,13 +199,19 @@ table.t{width:100%;border-collapse:collapse;border:1px solid var(--line);backgro
 /* modal */
 .veil{position:fixed;inset:0;background:rgba(15,29,74,.32);display:none;align-items:center;justify-content:center;z-index:50}
 .veil.on{display:flex;animation:fadeA .2s ease both}
-.modal{width:560px;max-width:92vw;background:#fff;border-top:4px solid var(--blue);padding:30px 34px;display:flex;flex-direction:column;gap:16px;box-shadow:0 30px 80px rgba(15,29,74,.25);animation:rise .25s ease both}
+.modal{width:560px;max-width:92vw;max-height:90vh;overflow-y:auto;box-sizing:border-box;background:#fff;border-top:4px solid var(--blue);padding:30px 34px;display:flex;flex-direction:column;gap:16px;box-shadow:0 30px 80px rgba(15,29,74,.25);animation:rise .25s ease both}
 .modal h3{margin:0;font-size:30px;color:var(--ink)}
 .modal p{margin:0;color:var(--muted);line-height:1.55}
 .field{display:flex;flex-direction:column;gap:6px}
 .field label{font:500 12px 'IBM Plex Mono',monospace;text-transform:uppercase;letter-spacing:.05em;color:var(--blue)}
 .field input,.field textarea{font:400 15px Inter,sans-serif;padding:11px 12px;border:1px solid #cdd7ec;border-radius:4px;color:var(--ink);outline:none}
 .field input:focus,.field textarea:focus{border-color:var(--blue);box-shadow:0 0 0 3px rgba(21,80,232,.15)}
+.emails{display:flex;flex-direction:column;gap:8px}
+.em{display:flex;gap:8px;animation:rise .2s ease both}.em input{flex:1}
+.em .x{all:unset;cursor:pointer;width:38px;display:grid;place-items:center;border:1px solid #cdd7ec;border-radius:4px;color:var(--muted);font-size:18px}
+.em .x:hover{color:var(--red);border-color:var(--red)}
+.addrow{all:unset;cursor:pointer;align-self:flex-start;color:var(--blue);font:600 14px Inter,sans-serif;padding:4px 0}
+.addrow:hover{text-decoration:underline}
 .field .help{font-size:13px;color:var(--muted)}
 .modal .actions{justify-content:flex-end;margin-top:6px}
 

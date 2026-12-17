@@ -134,7 +134,7 @@ function welcome() {
   return `<div class="welcome"><div class="mono label">Getting started</div>
     <h2 class="serif">${named ? `Ready to check ${esc(M.client.name)}` : 'Who are you auditing?'}</h2>
     <p>${named ? 'Press Run scan. The app reads this PC\'s security settings, finds the devices on this network and checks what the internet can see. It only looks: nothing is changed, and it never tries passwords.'
-      : 'Start by naming the business or person you\'re checking. Their email domain and staff email addresses are optional and add email and data-breach checks.'}</p>
+      : 'Start by naming who the audit is for. Their domain and email addresses are optional and add email and data-breach checks.'}</p>
     <p>Only scan networks you own or have permission to check.</p>
     <div class="actions">${named ? scanBtn() : '<button class="btn pri" data-act="client">Name who you\'re auditing</button>'}</div></div>`;
 }
@@ -424,16 +424,24 @@ function reports() {
 }
 
 /* ------------------------------------------------------------ modal --- */
+const emailRow = v => `<div class="em"><input type="email" value="${esc(v)}" placeholder="name@example.com"><button class="x" data-act="dropEmail" aria-label="Remove">×</button></div>`;
+function addEmail() {
+  const box = $('f-emails');
+  box.insertAdjacentHTML('beforeend', emailRow(''));
+  box.lastElementChild.querySelector('input').focus();
+}
 function openModal(kind) {
   const c = M.client;
   let html = '';
   if (kind === 'client') {
-    html = `<h3 class="serif">Who are you auditing?</h3>
-      <div class="field"><label>Business or person</label><input id="f-name" value="${esc(c.name)}" placeholder="e.g. Harbour Dental"></div>
-      <div class="field"><label>Their email domain (optional)</label><input id="f-domain" value="${esc(c.email_domain)}" placeholder="e.g. harbourdental.com.au"><div class="help">Checks the records that stop fake emails in their name.</div></div>
-      <div class="field"><label>Staff email addresses (optional)</label><textarea id="f-emails" rows="4" placeholder="One per line">${esc((c.emails || []).join('\n'))}</textarea><div class="help">Checked against known data breaches using the free XposedOrNot service. Only the addresses are sent.</div></div>
-      <div class="field"><label>Your business name, for reports</label><input id="f-business" value="${esc(M.business)}"></div>
-      ${M.clients.filter(n => n !== c.name).length ? `<div class="field"><label>Or switch to an earlier client</label><div class="actions" style="justify-content:flex-start">${M.clients.filter(n => n !== c.name).map(n => `<button class="btn small" data-switch="${esc(n)}">${esc(n)}</button>`).join('')}</div></div>` : ''}
+    const emails = (c.emails || []).length ? c.emails : [''];
+    html = `<h3 class="serif">Who's this audit for?</h3>
+      <div class="field"><label>Name</label><input id="f-name" value="${esc(c.name)}" placeholder="e.g. Harbour Dental or Sam Lee"></div>
+      <div class="field"><label>Domain, if they own one</label><input id="f-domain" value="${esc(c.email_domain)}" placeholder="e.g. harbourdental.com.au"><div class="help">Checks the records that stop fake emails being sent in their name.</div></div>
+      <div class="field"><label>Email addresses</label><div id="f-emails" class="emails">${emails.map(emailRow).join('')}</div>
+        <button class="addrow" data-act="addEmail">+ Add email</button><div class="help">Checked against known data breaches. Only the addresses are sent, nothing else.</div></div>
+      <div class="field"><label>Your name on reports</label><input id="f-business" value="${esc(M.business)}" placeholder="e.g. Mike's Modding Workshop"></div>
+      ${M.clients.filter(n => n !== c.name).length ? `<div class="field"><label>Or open an earlier audit</label><div class="actions" style="justify-content:flex-start">${M.clients.filter(n => n !== c.name).map(n => `<button class="btn small" data-switch="${esc(n)}">${esc(n)}</button>`).join('')}</div></div>` : ''}
       <div class="actions"><button class="btn" data-act="closeModal">Cancel</button><button class="btn pri" data-act="saveClient">Save</button></div>`;
   } else if (kind === 'addpc') {
     html = `<h3 class="serif">Add another PC</h3>
@@ -451,7 +459,7 @@ const closeModal = () => $('veil').classList.remove('on');
 
 /* ------------------------------------------------------------ guide --- */
 const GUIDE = [
-  {key: 'client', title: 'Name who you\'re auditing', text: 'Press here and type the business name. Email domain and staff emails are optional extras. Only scan networks you own or have permission to check.',
+  {key: 'client', title: 'Name who you\'re auditing', text: 'Press here and type who the audit is for. Their domain and email addresses are optional. Only scan networks you own or have permission to check.',
     target: () => $('auditing'), done: () => !!M.client.name},
   {key: 'scan', title: 'Run the scan', text: 'Press Run scan. It takes a minute or two. Nothing on the PC or network is changed.', page: 'overview',
     target: () => $('scanBtn'), done: () => M.has_scan},
@@ -527,11 +535,13 @@ document.addEventListener('click', (e) => {
     case 'client': return openModal('client');
     case 'addpc': return openModal('addpc');
     case 'closeModal': return closeModal();
+    case 'addEmail': return addEmail();
+    case 'dropEmail': { const row = el.closest('.em'); if (row.parentElement.children.length > 1) row.remove(); else row.querySelector('input').value = ''; return; }
     case 'saveClient': {
       const name = $('f-name').value.trim();
       if (!name) { $('f-name').focus(); return; }
       api.saveClient(JSON.stringify({name, email_domain: $('f-domain').value.trim(), business: $('f-business').value.trim(),
-        emails: $('f-emails').value.split(/[\s,;]+/).map(s => s.trim()).filter(s => s.includes('@'))}));
+        emails: [...$('f-emails').querySelectorAll('input')].flatMap(i => i.value.split(/[\s,;]+/)).map(s => s.trim()).filter(s => s.includes('@'))}));
       return closeModal();
     }
     case 'pdf': return api.exportPdf(sel.report);
@@ -544,7 +554,10 @@ $('auditing').addEventListener('click', () => openModal('client'));
 $('guideBtn').addEventListener('click', () => { guideSkip = new Set(); guideOn = true; api.guide('restart'); guideTick(); });
 $('folderBtn').addEventListener('click', () => api.openFolder('data'));
 $('veil').addEventListener('click', (e) => { if (e.target.id === 'veil') closeModal(); });
-document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeModal(); });
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') closeModal();
+  if (e.key === 'Enter' && e.target.closest && e.target.closest('.em')) { e.preventDefault(); addEmail(); }
+});
 window.addEventListener('resize', guideTick);
 
 function toast(msg) {
