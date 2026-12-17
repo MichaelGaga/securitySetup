@@ -1,0 +1,41 @@
+{"app_version": "1.0.0", "scanned_at": "2026-12-17T16:12:00", "finished_at": "2026-12-17T16:14:00", "computer": "ADMIN-PC", "client": "Harbour Dental",
+ "facts": {
+  "platform": "windows",
+  "os": {"caption": "Microsoft Windows 10 Pro", "version": "10.0.19045", "build": 19045, "ubr": 5131, "display_version": "22H2", "edition": "Professional", "product_type": 1, "computer": "ADMIN-PC"},
+  "hardware": {"maker": "Dell Inc.", "model": "OptiPlex 7070", "pc_type": 1, "chassis": [3], "user": "ADMIN-PC\\practice"},
+  "hotfixes": {"id": "KB5048652", "installed": "2026-08-12T00:00:00"},
+  "update_history": [],
+  "av_products": [{"name": "Windows Defender", "state": 393472}],
+  "defender": {"realtime": false, "av_enabled": false, "sig_age": 40},
+  "firewall": [{"name": "Domain", "enabled": true}, {"name": "Private", "enabled": true}, {"name": "Public", "enabled": false}],
+  "bitlocker": {"drive": "C:", "protection": 2},
+  "secure_boot": 1,
+  "uac": {"enable_lua": 1, "consent_admin": 5},
+  "screensaver": {"active": "1", "secure": "0", "timeout": "900"},
+  "rdp": {"deny": 0, "nla": 0, "port": 3389},
+  "smb1": {"client_start": 4},
+  "local_users": [
+   {"name": "Administrator", "enabled": false, "password_required": true, "sid": "S-1-5-21-1-500"},
+   {"name": "Guest", "enabled": true, "password_required": false, "sid": "S-1-5-21-1-501"},
+   {"name": "practice", "enabled": true, "password_required": true, "last_logon": "2026-12-17T08:02:00", "password_last_set": "2024-03-01T10:00:00", "sid": "S-1-5-21-1-1001"},
+   {"name": "oldtemp", "enabled": true, "password_required": false, "last_logon": "2025-01-10T08:02:00", "sid": "S-1-5-21-1-1002"}
+  ],
+  "admins": ["ADMIN-PC\\practice", "ADMIN-PC\\Administrator"],
+  "me": {"name": "ADMIN-PC\\practice", "is_admin_group": true, "elevated": false},
+  "listening": [{"address": "0.0.0.0", "port": 3389, "process": "svchost"}, {"address": "0.0.0.0", "port": 5900, "process": "tvnserver"}, {"address": "127.0.0.1", "port": 5000, "process": "x"}],
+  "net": {"alias": "Ethernet", "ipv4": "192.168.20.14", "prefix": 24, "gateway": "192.168.20.1", "dns": ["192.168.20.1"], "mac": "3C-52-82-1A-7F-09", "profile": "Private", "network_name": "HarbourDental-Staff"},
+  "wifi": "There is 1 interface on the system:\n\n    Name                   : Wi-Fi\n    State                  : connected\n    SSID                   : HarbourDental-Guest\n    Authentication         : Open\n    Cipher                 : None\n    Band                   : 2.4 GHz\n    Channel                : 6\n    Signal                 : 88%\n",
+  "pending_updates": {"ok": true, "updates": [{"title": "2026-12 Cumulative Update", "security": true}]}
+ },
+ "lan": {"range": "192.168.20.0/24", "upnp": true, "port_maps": [{"external_port": "3389", "protocol": "TCP", "internal_client": "192.168.20.14", "internal_port": "3389", "description": "rdp", "enabled": "1"}],
+  "devices": [
+   {"ip": "192.168.20.1", "mac": "AA:BB:CC:00:00:01", "name": "", "ports": [23, 80], "this_pc": false, "router": true, "kind": "Router"},
+   {"ip": "192.168.20.14", "mac": "3C:52:82:1A:7F:09", "name": "ADMIN-PC", "ports": [445, 3389], "this_pc": true, "router": false, "kind": "This PC"},
+   {"ip": "192.168.20.60", "mac": "AA:BB:CC:00:00:60", "name": "BRN-PRINTER", "ports": [80, 9100], "this_pc": false, "router": false, "kind": "Printer"},
+   {"ip": "192.168.20.70", "mac": "AA:BB:CC:00:00:70", "name": "", "ports": [23, 554], "this_pc": false, "router": false, "kind": "Camera"},
+   {"ip": "192.168.20.88", "mac": "AA:BB:CC:00:00:88", "name": "", "ports": [], "this_pc": false, "router": false, "kind": "Unknown device"}
+  ]},
+ "internet": {"public_ip": "203.0.113.24", "ports": {"ports": [3389, 443], "vulns": [], "hostnames": [], "seen": true}},
+ "email": {"domain": "harbourdental.example", "lookup_ok": true, "mx": ["10 mail.protection.outlook.com."], "spf": ["v=spf1 include:spf.protection.outlook.com -all"], "dmarc": [], "dkim": []},
+ "breaches": [{"email": "admin@harbourdental.example", "breaches": ["Adobe", "Canva"], "checked": true}, {"email": "drlee@harbourdental.example", "breaches": [], "checked": true}]
+}

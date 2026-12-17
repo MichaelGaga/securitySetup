@@ -1,0 +1,133 @@
+import json
+from datetime import date
+from pathlib import Path
+
+from secaudit import rules, view
+from secaudit.store import Store
+
+DATA = Path(__file__).parent / "data"
+
+
+def load():
+    return json.loads((DATA / "scan_win10.json").read_text())
+
+
+def kinds(findings):
+    return {f["kind"]: f["sev"] for f in findings}
+
+
+def test_pc_findings():
+    pc = rules.analyse_pc(load()["facts"], date(2026, 12, 17))
+    k = kinds(pc["findings"])
+    assert k["os_unsupported"] == "critical"
+    assert k["av_off"] == "critical"
+    assert k["firewall_off"] == "high"
+    assert k["disk_unencrypted"] == "medium"  # desktop
+    assert k["rdp_no_nla"] == "high"
+    assert k["guest_on"] == "high"
+    assert k["no_password"] == "high"
+    assert k["daily_admin"] == "medium"
+    assert k["stale_account"] == "low"
+    assert k["risky_listen"] == "medium"
+    assert "updates_stale" not in k  # unsupported OS already says it
+    d = pc["device"]
+    assert d["name"] == "ADMIN-PC" and d["os"] == "Windows 10 22H2" and d["av"] == "Off"
+    assert d["status"] == "critical"
+
+
+def test_windows11_support_dates():
+    os = {"caption": "Microsoft Windows 11 Pro", "build": 26100, "edition": "Professional"}
+    assert rules.os_status(os, date(2026, 12, 17), 5)[3] == "os_version_old"
+    os["edition"] = "Enterprise"
+    assert rules.os_status(os, date(2026, 12, 17), 5)[3] is None
+    os.update(build=26200, edition="Professional")
+    assert rules.os_status(os, date(2026, 12, 17), 5)[1] == "Supported"
+
+
+def test_win10_on_esu_is_high_not_critical():
+    os = {"caption": "Microsoft Windows 10 Pro", "build": 19045, "edition": "Professional"}
+    assert rules.os_status(os, date(2026, 12, 17), 10)[3:] == ("os_extended", "high")
+
+
+def test_network_and_email():
+    s = load()
+    net = rules.analyse_network(s["facts"], s["lan"], s["internet"], s["email"])
+    k = kinds(net["findings"])
+    assert k["wifi_open"] == "high"
+    assert k["upnp_on"] == "medium"
+    assert k["telnet_open"] == "high"
+    assert k["internet_port_critical"] == "critical"
+    assert k["no_dmarc"] == "medium"
+    assert "no_spf" not in k
+    titles = [f["title"] for f in net["findings"]]
+    assert "Remote desktop open to the internet" in titles
+    assert sum(1 for t in titles if t.startswith("Telnet")) == 2  # router and camera
+
+
+def test_wifi_parse():
+    w = rules.wifi_from_netsh(load()["facts"]["wifi"])
+    assert w[0]["ssid"] == "HarbourDental-Guest" and w[0]["auth"] == "Open"
+    assert rules.wifi_rating("WPA2-Personal")[1] == "good"
+    assert rules.wifi_rating("WPA3-Personal")[0] == "WPA3"
+
+
+def test_view_model_and_fixed_marks(tmp_path):
+    st = Store(tmp_path)
+    st.settings["client"] = "Harbour Dental"
+    c = st.client()
+    c["name"] = "Harbour Dental"
+    st.save_client(c)
+    st.save_scan(load())
+    m = view.build(st)
+    assert m["has_scan"] and 0 < m["score"]["score"] < 60
+    assert any(d["name"] == "ADMIN-PC" and d["deep"] for d in m["devices"])
+    assert not any(d["ip"] == "192.168.20.14" and not d["deep"] for d in m["devices"])
+    assert any(a["name"] == "admin@harbourdental.example" and a["status"] == "high" for a in m["accounts"])
+    first = m["findings"][0]
+    assert first["sev"] == "critical"
+    c = st.client()
+    c["fixed"][first["id"]] = "2026-12-17T17:00:00"
+    st.save_client(c)
+    m2 = view.build(st)
+    assert m2["score"]["score"] > m["score"]["score"]
+    assert m2["findings"][0]["fixed"]
+    assert view.summary_text(m2).startswith("Harbour Dental is in")
+
+
+def test_second_pc_merges(tmp_path):
+    st = Store(tmp_path)
+    st.settings["client"] = "Harbour Dental"
+    st.save_scan(load())
+    other = load()
+    other["computer"] = "RECEPTION-PC"
+    other["scanned_at"] = "2026-12-17T15:00:00"
+    other["facts"]["os"]["computer"] = "RECEPTION-PC"
+    other["facts"]["net"]["ipv4"] = "192.168.20.11"
+    st.save_scan(other)
+    m = view.build(st)
+    names = [d["name"] for d in m["devices"] if d["deep"]]
+    assert names == ["ADMIN-PC", "RECEPTION-PC"]
+    assert len(m["history"]) == 2
+
+
+def test_score_shape():
+    f = lambda sev: {"sev": sev, "area": "Devices"}  # noqa: E731
+    assert rules.score([])["score"] == 100
+    assert rules.score([f("critical")])["score"] == 74
+    assert rules.score([f("high")])["score"] == 89
+    mock = [f("critical")] * 2 + [f("high")] * 5 + [f("medium")] * 6 + [f("low")] * 4
+    assert 55 <= rules.score(mock)["score"] <= 70
+
+
+def test_reports_render(tmp_path):
+    from secaudit import report
+    st = Store(tmp_path)
+    st.settings["client"] = "Harbour Dental"
+    st.save_client({**st.client("Harbour Dental"), "name": "Harbour Dental"})
+    st.save_scan(load())
+    m = view.build(st)
+    for kind in ("full", "summary", "checklist"):
+        html = report.render(m, kind)
+        assert "Harbour Dental" in html and "<script" not in html
+    assert "Antivirus is switched off" in report.render(m, "full")
+    assert report.file_name(m, "summary", "17-Dec-2026_04-12-PM") == "Harbour Dental - Security summary - 17-Dec-2026_04-12-PM.pdf"

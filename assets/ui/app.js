@@ -1,0 +1,511 @@
+/* Security Audit screens. Python sends the data (the "model"); this draws it. */
+'use strict';
+
+let api = null;            // the Python side, through Qt's web channel
+let M = null;              // the current model
+let page = 'overview';
+const sel = {device: null, account: null, finding: null, report: 'full'};
+const tab = {devices: 'all', network: 'router', accounts: 'all', findings: 'all'};
+let scan = null;           // {text, pct} while a scan runs
+let justDone = '';
+
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+const plural = (n, one, many) => `${n} ${n === 1 ? one : (many || one + 's')}`;
+const SEV_LABEL = {critical: 'Critical', high: 'High', medium: 'Medium', low: 'Low', good: 'Good', info: 'Seen', fixed: 'Fixed'};
+const chip = (s) => `<span class="sev sev-${esc(s)}">${SEV_LABEL[s] || esc(s)}</span>`;
+const tone = (t) => t ? `t-${t}` : '';
+
+/* ------------------------------------------------------------ art ---- */
+const ICONS = {
+  overview: '<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/>',
+  devices: '<rect x="2" y="4" width="20" height="13" rx="2"/><path d="M8 21h8M12 17v4"/>',
+  network: '<path d="M2 9a15 15 0 0 1 20 0M5 12.5a10 10 0 0 1 14 0M8.5 16a5 5 0 0 1 7 0"/><circle cx="12" cy="19.5" r="1"/>',
+  accounts: '<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>',
+  findings: '<path d="M12 3 2 20h20L12 3z"/><path d="M12 10v4M12 17.5v.5"/>',
+  reports: '<path d="M6 2h9l5 5v15H6z"/><path d="M14 2v6h6M9 13h6M9 17h6"/>',
+};
+const icon = (k, size = 20, stroke = 'currentColor', w = 1.8) =>
+  `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="${stroke}" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[k]}</svg>`;
+const PAGES = [['overview', 'Overview'], ['devices', 'Devices'], ['network', 'Network'], ['accounts', 'Accounts'], ['findings', 'Findings'], ['reports', 'Reports']];
+
+function logo() {
+  const rows = ['1100000000000011', '1111000110001111', '0111111111111110', '0011111111111100', '0001110110111000',
+    '0000111001110000', '0000011111100000', '0000001111000000', '0000000110000000'];
+  let r = '';
+  rows.forEach((row, y) => [...row].forEach((c, x) => { if (c === '1') r += `<rect x="${x * 3}" y="${y * 3}" width="3" height="3"/>`; }));
+  return `<svg width="48" height="27" viewBox="0 0 48 27" fill="#1550e8" aria-hidden="true">${r}</svg>`;
+}
+
+function wave() {
+  let paths = '';
+  const W = 240;
+  for (let i = 0; i < 26; i++) {
+    const pts = [];
+    for (let x = 0; x <= W; x += 8) {
+      const t = x / W;
+      const y = 92 + (36 + i * 0.9) * Math.sin(t * 2 * Math.PI * 1.05 + 2.4 + i * 0.05) - i * 2.2 + 18 * t;
+      pts.push(`${x} ${y.toFixed(1)}`);
+    }
+    paths += `<path d="M${pts.join(' L')}"/>`;
+  }
+  return `<svg width="100%" height="170" viewBox="0 0 240 170" preserveAspectRatio="none" fill="none" stroke="#1550e8" stroke-opacity="0.45" stroke-width="0.7">${paths}</svg>`;
+}
+
+function dial(score) {
+  const n = 72, filled = Math.round(score / 100 * n);
+  let lines = '';
+  for (let i = 0; i < n; i++) {
+    const a = (i / n) * 2 * Math.PI - Math.PI / 2;
+    const on = i < filled;
+    const r2 = 92, r1 = on ? 70 : 78;
+    const c = Math.cos(a), s = Math.sin(a);
+    lines += `<line x1="${(100 + r1 * c).toFixed(1)}" y1="${(100 + r1 * s).toFixed(1)}" x2="${(100 + r2 * c).toFixed(1)}" y2="${(100 + r2 * s).toFixed(1)}" stroke="${on ? '#1550e8' : '#bccdf3'}" stroke-width="${on ? 3 : 2}" style="animation:tick .35s ease both;animation-delay:${(i * 12)}ms"/>`;
+  }
+  return `<svg width="200" height="200" viewBox="0 0 200 200" role="img" aria-label="Security score ${score} out of 100">${lines}
+    <text x="100" y="112" text-anchor="middle" font-size="56" font-weight="700" fill="#1550e8" font-family="Inter, sans-serif">${score}</text>
+    <text x="100" y="138" text-anchor="middle" font-size="12" fill="#1550e8" font-family="IBM Plex Mono, monospace">/ 100</text></svg>`;
+}
+
+function bar(value, delay = 0) {
+  const n = 40, f = Math.round(value / 100 * n);
+  let s = '';
+  for (let i = 0; i < n; i++) s += `<i class="${i < f ? 'f' : ''}" style="animation-delay:${delay + i * 8}ms"></i>`;
+  return `<div class="bar ${value < 60 ? 'on-orange' : 'on-blue'}">${s}</div>`;
+}
+
+/* ------------------------------------------------------- framework --- */
+function crumb(n) {
+  const who = M && M.client.name ? M.client.name : 'No client yet';
+  const when = M && M.has_scan ? M.scanned_date : 'Not scanned yet';
+  return `<div class="crumb mono"><div><span>${esc(who)}</span><span>Section 0${n}</span></div><div><span>${esc(when)}</span><span>${M && M.pcs.length > 1 ? plural(M.pcs.length, 'PC') + ' scanned' : 'Full audit'}</span></div></div>`;
+}
+
+function head(title, sub, buttons) {
+  return `<div class="head"><div><h1 class="serif">${title}</h1><p>${sub}</p></div><div class="actions">${buttons || ''}</div></div>`;
+}
+
+function go(p, opts = {}) {
+  page = p;
+  Object.assign(sel, opts);
+  render();
+  $('main').scrollTop = 0;
+  guideTick();
+}
+
+function render() {
+  if (!M) return;
+  $('version').textContent = `Version ${M.version}`;
+  $('navs').innerHTML = PAGES.map(([k, label]) => {
+    const n = k === 'findings' && M.has_scan ? `<span class="count mono">${M.score.open}</span>` : '';
+    return `<button class="nav ${page === k ? 'on' : ''}" data-go="${k}" id="nav-${k}">${icon(k)}${label}${n}</button>`;
+  }).join('');
+  $('who').textContent = M.client.name || 'Nobody yet';
+  $('whosub').textContent = M.client.name ? (M.has_scan ? `${plural(M.devices.length, 'device')} found` : 'Not scanned yet') : 'Press here to start';
+  for (const [k] of PAGES) $(`p-${k}`).classList.toggle('on', k === page);
+  const fn = {overview: overview, devices: devices, network: network, accounts: accounts, findings: findings, reports: reports}[page];
+  $(`p-${page}`).innerHTML = fn();
+}
+
+const scanBox = () => scan ? `<div class="scanning" role="status"><div class="top"><b>${esc(scan.text)}</b><span class="mono t-link">${Math.round(scan.pct * 100)}%</span></div><div class="track"><div style="width:${Math.max(3, scan.pct * 100)}%"></div></div></div>` : (justDone ? `<div class="done-note" role="status">${esc(justDone)}</div>` : '');
+const scanBtn = (label = 'Run scan') => `<button class="btn pri" data-act="scan" id="scanBtn" ${scan ? 'disabled' : ''}>${scan ? 'Scanning...' : label}</button>`;
+
+function welcome() {
+  const named = !!M.client.name;
+  return `<div class="welcome"><div class="mono label">Getting started</div>
+    <h2 class="serif">${named ? `Ready to check ${esc(M.client.name)}` : 'Who are you auditing?'}</h2>
+    <p>${named ? 'Press Run scan. The app reads this PC\'s security settings, finds the devices on this network and checks what the internet can see. It only looks: nothing is changed, and it never tries passwords.'
+      : 'Start by naming the business or person you\'re checking. Their email domain and staff email addresses are optional and add email and data-breach checks.'}</p>
+    <p>Only scan networks you own or have permission to check.</p>
+    <div class="actions">${named ? scanBtn() : '<button class="btn pri" data-act="client">Name who you\'re auditing</button>'}</div></div>`;
+}
+
+/* --------------------------------------------------------- overview --- */
+function overview() {
+  if (!M.has_scan) return crumb(1) + head('Overview', 'Nothing scanned yet', '') + scanBox() + welcome();
+  const s = M.score, net = M.network || {};
+  const gain = M.prev_score == null ? '' : `${s.score - M.prev_score >= 0 ? '+' : ''}${s.score - M.prev_score} points`;
+  const crit = M.findings.filter(f => !f.fixed && f.sev === 'critical').length;
+  const line = M.prev_score == null ? 'First scan for this client. Run it again after fixing things to see the score move.'
+    : `${s.score >= M.prev_score ? 'Up' : 'Down'} ${Math.abs(s.score - M.prev_score)} points since the last scan.`;
+  const next = crit ? ` Fix ${crit === 1 ? 'the critical item' : crit === 2 ? 'both critical items' : `the ${crit} critical items`} to pass 75.` : s.score < 80 ? ' Fix the high items to reach Good.' : '';
+  const att = M.devices.filter(d => ['critical', 'high', 'medium'].includes(d.status)).length;
+  const inet = net.open_from_internet || [];
+  const critInet = inet.filter(o => o.sev === 'critical');
+  const acctNote = M.breached ? `${M.breached} in a data breach` : `${plural(M.admins, 'admin account')}`;
+  const c = s.counts;
+  const stat = (go, label, ic, num, note, toneClass, d) => `<div class="card stat rise pick" data-go="${go}" style="animation-delay:${d}ms"><div class="top"><span class="mono label">${label}</span>${icon(ic, 22, '#0f1d4a', 1.6)}</div><span class="big">${num}</span><span class="note ${toneClass || ''}">${note}</span></div>`;
+  const top = M.findings.filter(f => !f.fixed).slice(0, 5);
+  return crumb(1) + head('Overview', `${esc(M.client.name)} · Last full scan ${esc(M.scanned_at)}`,
+    `<button class="btn" data-go="reports">Export report</button>${scanBtn()}`) + scanBox() + `
+  <div class="row">
+    <section class="card blue scorecard rise" id="scoreCard"><div class="top mono label"><span>Security score</span><span>${gain}</span></div>
+      <div class="dial-wrap">${dial(s.score)}<div style="flex:1 1 200px;display:flex;flex-direction:column;gap:10px"><div class="grade serif">${s.grade}</div>
+      <div class="muted" style="font-size:15px;line-height:1.6">${line}${next}</div></div></div></section>
+    <div class="stats">
+      ${stat('devices', 'Devices', 'devices', M.devices.length, att ? `${att} need attention` : 'None need attention', '', 60)}
+      ${stat('network', 'Open ports from internet', 'network', inet.length, net.internet_checked || inet.length ? (critInet.length ? `${critInet.length} critical · ${esc(critInet[0].what)}` : inet.length ? 'None critical' : 'None found') : 'Couldn\'t check', critInet.length ? 't-bad' : '', 120)}
+      ${stat('accounts', 'Accounts', 'accounts', M.accounts.length, acctNote, M.breached ? 't-bad' : '', 180)}
+      ${stat('findings', 'Open findings', 'findings', s.open, [c.critical && `${c.critical} critical`, c.high && `${c.high} high`, (c.medium + c.low) && `${c.medium + c.low} lower`].filter(Boolean).join(' · ') || 'Nothing to fix', c.critical ? 't-bad' : '', 240)}
+    </div>
+  </div>
+  <div class="row">
+    <section class="card rise" style="flex:1.6 1 560px;animation-delay:120ms"><div class="card-head"><h2 class="serif">Top risks to fix first</h2><button class="link" data-go="findings">See all ${s.open}</button></div>
+      ${top.length ? top.map((f, i) => `<div class="risk rise" style="animation-delay:${200 + i * 60}ms">${chip(f.sev)}<div class="txt"><div class="ttl">${esc(f.title)}</div><div class="where">${esc(f.where)}</div></div><button class="link" data-finding="${esc(f.id)}">Fix</button></div>`).join('')
+        : '<div class="empty" style="margin-top:18px">Nothing open. Nice work.</div>'}</section>
+    <section class="card rise" style="flex:1 1 380px;animation-delay:180ms"><h2 class="serif" style="padding-bottom:6px">Score by area</h2>
+      <div class="areas">${Object.entries(s.areas).map(([k, v], i) => `<div class="area"><div class="top"><span>${k}</span><span>${v}</span></div>${bar(v, 250 + i * 80)}</div>`).join('')}
+      <div class="muted" style="font-size:15px">${Object.values(s.areas).some(v => v < 60) ? 'Scores below 60 are holding the overall score back.' : 'No area is below 60.'}</div></div></section>
+  </div>`;
+}
+
+/* ---------------------------------------------------------- devices --- */
+const DEV_TABS = [['all', 'All'], ['attention', 'Needs attention'], ['computers', 'Computers'], ['phones', 'Phones and tablets'], ['smart', 'Smart devices']];
+function devFilter(d, t) {
+  if (t === 'attention') return ['critical', 'high', 'medium'].includes(d.status);
+  if (t === 'computers') return d.deep || ['Windows PC', 'Mac', 'Windows laptop'].includes(d.kind);
+  if (t === 'phones') return d.kind === 'Phone or tablet';
+  if (t === 'smart') return ['Smart device', 'Camera', 'Printer', 'Router', 'Unknown device'].includes(d.kind);
+  return true;
+}
+function devices() {
+  if (!M.has_scan) return crumb(2) + head('Devices', 'Nothing scanned yet') + scanBox() + welcome();
+  const list = M.devices.filter(d => devFilter(d, tab.devices));
+  const att = M.devices.filter(d => ['critical', 'high', 'medium'].includes(d.status)).length;
+  const d = M.devices.find(x => x.id === sel.device);
+  const tabs = DEV_TABS.map(([k, l]) => `<button class="tab ${tab.devices === k ? 'on' : ''}" data-tab="devices:${k}">${l}${k === 'all' ? ` (${M.devices.length})` : ''}</button>`).join('');
+  const rows = list.map((x, i) => `<tr class="r ${x.id === sel.device ? 'sel' : ''}" data-device="${esc(x.id)}" style="animation-delay:${i * 40}ms">
+    <td><div class="nm">${esc(x.name)}</div><div class="sub">${esc(x.this_pc ? 'This PC' : x.kind)} · ${esc(x.ip)}</div></td>
+    <td><div class="nm">${esc(x.os)}</div><div class="sub ${tone(x.os_tone)}">${esc(x.os_note)}</div></td>
+    <td class="${tone(x.av_tone)}">${esc(x.av)}</td><td class="${tone(x.enc_tone)}">${esc(x.enc)}</td><td class="${tone(x.fw_tone)}">${esc(x.fw)}</td>
+    <td>${chip(x.status)}</td></tr>`).join('');
+  const detail = d ? `<aside class="detail" key="${esc(d.id)}"><button class="x" data-close="device" aria-label="Close">×</button>
+    <div class="mono label">${esc(d.this_pc ? d.kind + ' · scanned here' : d.kind)}</div><h3>${esc(d.name)}</h3>
+    <div class="kv"><div><div class="k">IP address</div><div class="v">${esc(d.ip || 'Unknown')}</div></div><div><div class="k">Hardware address</div><div class="v">${esc(d.mac || 'Unknown')}</div></div>
+    ${d.deep ? `<div><div class="k">Signed in now</div><div class="v">${esc(d.used_by || 'Nobody')}</div></div><div><div class="k">Model</div><div class="v">${esc(d.model || 'Unknown')}</div></div>` : `<div><div class="k">Last seen</div><div class="v">${esc(d.last_seen)}</div></div>`}</div>
+    <div class="mono label">Checks</div>
+    <div class="checks">${d.checks.map(c => `<div class="c"><span>${esc(c.label)}</span><b class="${tone(c.tone)}">${esc(c.value)}</b></div>`).join('')}
+    ${d.deep && d.listening && d.listening.length ? `<div class="c"><span>Open to the network</span><b>${esc(d.listening.slice(0, 8).map(l => l.port).join(', '))}${d.listening.length > 8 ? '...' : ''}</b></div>` : ''}</div>
+    ${!d.deep ? `<div class="muted" style="font-size:14px;line-height:1.5">This device was seen on the network. ${d.kind === 'Windows PC' ? 'Run this app on it to check its updates, antivirus and encryption.' : 'Only the network side can be checked from here.'}</div>` : ''}
+    ${d.findings.length ? `<div class="mono label">What to fix</div>${d.findings.slice(0, 5).map(id => { const f = M.findings.find(x => x.id === id); return f ? `<div class="fixlink" data-finding="${esc(f.id)}"><span>${esc(f.title)}</span><span>Open</span></div>` : ''; }).join('')}` : ''}
+    <div class="actions" style="justify-content:flex-end">${d.this_pc ? scanBtn('Rescan this device') : ''}<button class="btn" data-close="device">Back to list</button></div></aside>` : '';
+  return crumb(2) + head('Devices', `${plural(M.devices.length, 'device')} found on the network · ${att} need${att === 1 ? 's' : ''} attention · Select a device for details`,
+    `<button class="btn" data-act="addpc">Add another PC</button>${scanBtn('Rescan all devices')}`) + scanBox() +
+    `<div class="tabs">${tabs}</div><div class="split"><div class="list">${list.length ? `<table class="t"><thead><tr><th>Device</th><th>OS and updates</th><th>Antivirus</th><th>Disk encryption</th><th>Firewall</th><th>Status</th></tr></thead><tbody>${rows}</tbody></table>` : '<div class="empty">No devices in this group.</div>'}</div>${detail}</div>`;
+}
+
+/* ---------------------------------------------------------- network --- */
+function network() {
+  if (!M.has_scan) return crumb(3) + head('Network', 'Nothing scanned yet') + scanBox() + welcome();
+  const n = M.network;
+  const routerBad = n.router_rows.filter(r => r.tone === 'bad' || r.tone === 'warn').length;
+  const wifiOpen = n.wifi.filter(w => w.tone === 'bad');
+  const crit = n.open_from_internet.filter(o => o.sev === 'critical').length;
+  const tiles = [
+    ['Router', routerBad ? 'Needs work' : 'Looks fine', n.router_rows.filter(r => r.tone === 'bad' || r.tone === 'warn').map(r => r.label).slice(0, 2).join(', ') || 'Check password and firmware by hand'],
+    ['Wi-Fi', n.wifi.length ? plural(n.wifi.length, 'network') : 'Not on Wi-Fi', wifiOpen.length ? `${esc(wifiOpen[0].ssid)} is ${wifiOpen[0].security.toLowerCase()}` : n.wifi.length ? 'Security looks fine' : 'This PC uses a cable'],
+    ['Open to internet', plural(n.open_from_internet.length, 'port'), n.internet_checked || n.open_from_internet.length ? (crit ? `${crit} critical` : 'None critical') : 'Couldn\'t check'],
+    ['Connected now', plural(n.devices_found, 'device'), n.unknown ? `${plural(n.unknown, 'unknown device')}` : 'All identified'],
+  ].map((t, i) => `<div class="tile" style="animation-delay:${i * 60}ms"><div class="mono label">${t[0]}</div><div class="big">${t[1]}</div><div class="note">${t[2]}</div></div>`).join('');
+  const tabs = [['router', 'Router and Wi-Fi'], ['ports', 'Open ports'], ['devices', 'Connected devices'], ['dns', 'DNS and email']]
+    .map(([k, l]) => `<button class="tab ${tab.network === k ? 'on' : ''}" data-tab="network:${k}">${l}</button>`).join('');
+  let body = '';
+  if (tab.network === 'router') {
+    body = `<div class="row" style="align-items:flex-start"><section class="card rise" style="flex:1 1 420px"><h2 class="serif" style="padding-bottom:14px;border-bottom:1px solid var(--line)">Router settings</h2>
+      <div class="rows">${n.router_rows.map(r => `<div class="c"><span>${esc(r.label)}</span><b class="${tone(r.tone)}">${esc(r.value)}</b></div>`).join('')}</div>
+      <div class="hint">Admin password and firmware can't be read from outside the router. Sign in to it at ${esc(n.gateway || 'its address')} and tick them off on the Reports checklist.</div></section>
+      <section class="card rise" style="flex:1.4 1 520px;animation-delay:80ms"><h2 class="serif" style="padding-bottom:14px;border-bottom:1px solid var(--line)">Wi-Fi networks</h2>
+      ${n.wifi.length ? `<table class="t" style="border:0;margin-top:6px"><thead><tr><th style="background:none">Name</th><th style="background:none">Security</th><th style="background:none">Band</th><th style="background:none">Signal</th><th style="background:none">Status</th></tr></thead><tbody>
+      ${n.wifi.map(w => `<tr class="r"><td class="nm">${esc(w.ssid)}</td><td class="${tone(w.tone)}">${esc(w.security)}</td><td>${esc(w.band || w.radio)}</td><td>${esc(w.signal)}</td><td>${chip(w.status)}</td></tr>`).join('')}</tbody></table>`
+        : '<div class="hint">This PC isn\'t connected by Wi-Fi, so only its own connection could be checked. Run the scan on a laptop on the Wi-Fi to check it.</div>'}
+      <div class="hint">Shows the Wi-Fi this PC is connected to. ${n.network_name ? `Windows calls this network "${esc(n.network_name)}" and treats it as ${esc(n.profile || 'unknown')}.` : ''}</div></section></div>`;
+  } else if (tab.network === 'ports') {
+    const local = (M.devices.find(d => d.this_pc) || {}).listening || [];
+    body = `<div class="row" style="align-items:flex-start"><section class="card rise" style="flex:1 1 480px"><div class="card-head"><h2 class="serif">From the internet</h2><span class="mono label">${esc(n.public_ip || 'No public address')}</span></div>
+      ${n.open_from_internet.length ? `<table class="t" style="border:0"><tbody>${n.open_from_internet.map(o => `<tr class="r"><td class="nm">Port ${o.port}</td><td>${esc(o.what)}<div class="sub">${esc(o.source)}</div></td><td>${chip(o.sev)}</td></tr>`).join('')}</tbody></table>`
+        : `<div class="hint">${n.internet_checked ? 'No open ports were seen from the internet.' : 'Couldn\'t reach the outside check. Press Check ports from outside to try again.'}</div>`}
+      <div class="hint">From Shodan's public scanners (they look every few days) and the router's own list of forwarded ports.</div></section>
+      <section class="card rise" style="flex:1 1 480px;animation-delay:80ms"><div class="card-head"><h2 class="serif">On this PC</h2><span class="mono label">${plural(local.length, 'port')}</span></div>
+      ${local.length ? `<table class="t" style="border:0"><tbody>${local.map(l => `<tr class="r"><td class="nm">Port ${l.port}</td><td>${esc(l.process)}</td><td class="t-muted">${esc(l.address)}</td></tr>`).join('')}</tbody></table>` : '<div class="hint">Nothing on this PC accepts network connections.</div>'}
+      <div class="hint">Programs on this PC that accept connections from other devices. The firewall decides who can actually reach them.</div></section></div>`;
+  } else if (tab.network === 'devices') {
+    const lan = M.devices;
+    body = `<table class="t"><thead><tr><th>Device</th><th>Type</th><th>Address</th><th>Hardware address</th><th>Answers on</th><th>Status</th></tr></thead><tbody>
+      ${lan.map((d, i) => `<tr class="r" data-device="${esc(d.id)}" data-goto="devices" style="animation-delay:${i * 30}ms"><td class="nm">${esc(d.name)}</td><td>${esc(d.this_pc ? 'This PC' : d.kind)}</td><td>${esc(d.ip)}</td><td class="t-muted">${esc(d.mac)}</td><td>${esc(d.deep ? (d.listening || []).slice(0, 5).map(l => l.port).join(', ') : (d.checks[0] || {}).value)}</td><td>${chip(d.status)}</td></tr>`).join('')}</tbody></table>
+      <div class="hint">Found by checking every address on ${esc(n.range || 'the network')}. Some phones hide from this while asleep, so the count can change between scans.</div>`;
+  } else {
+    const e = n.email;
+    body = `<div class="row" style="align-items:flex-start"><section class="card rise" style="flex:1 1 480px"><div class="card-head"><h2 class="serif">Email domain</h2><span class="mono label">${esc((e && e.domain) || 'Not set')}</span></div>
+      ${e && e.lookup_ok ? `<div class="rows">${n.dns_rows.map(r => `<div class="c"><span>${esc(r.label)}</span><b class="${tone(r.tone)}">${esc(r.value)}</b></div>`).join('')}</div>
+        <div class="hint">These records stop people sending fake emails in ${esc(e.domain)}'s name. DKIM is found by trying common names, so "Not found" can mean it uses an unusual one.</div>`
+        : `<div class="hint">${M.client.email_domain ? 'Couldn\'t look up the domain. Check the spelling, then run the scan again.' : 'Add the business\'s email domain (the part after @) to check its anti-fake-email records.'}</div><div class="actions" style="margin-top:14px"><button class="btn" data-act="client">Add email domain</button></div>`}</section>
+      <section class="card rise" style="flex:1 1 380px;animation-delay:80ms"><div class="card-head"><h2 class="serif">DNS servers</h2></div>
+      <div class="rows">${(n.dns || []).map(d => `<div class="c"><span>${esc(d)}</span><b class="t-muted">${d === n.gateway ? 'The router' : dnsName(d)}</b></div>`).join('') || '<div class="hint">None found.</div>'}</div>
+      <div class="hint">The servers this PC asks to turn names into addresses.</div></section></div>`;
+  }
+  return crumb(3) + head('Network', `${n.range ? `Office network ${esc(n.range)}` : 'Network'}${n.public_ip ? ` · Public address ${esc(n.public_ip)}` : ''}`,
+    `<button class="btn pri" data-act="outside" ${scan ? 'disabled' : ''}>Check ports from outside</button>`) + scanBox() +
+    `<div class="tiles">${tiles}</div><div class="tabs">${tabs}</div>${body}`;
+}
+function dnsName(ip) {
+  return {'1.1.1.1': 'Cloudflare', '1.0.0.1': 'Cloudflare', '8.8.8.8': 'Google', '8.8.4.4': 'Google', '9.9.9.9': 'Quad9', '208.67.222.222': 'OpenDNS', '208.67.220.220': 'OpenDNS'}[ip] || 'Other';
+}
+
+/* --------------------------------------------------------- accounts --- */
+function accFilter(a, t) {
+  if (t === 'attention') return ['critical', 'high', 'medium'].includes(a.status);
+  if (t === 'windows') return a.kind === 'local';
+  if (t === 'email') return a.kind === 'email';
+  if (t === 'breach') return a.breach_tone === 'bad';
+  if (t === 'admins') return a.admin;
+  return true;
+}
+function accounts() {
+  if (!M.has_scan) return crumb(4) + head('Accounts', 'Nothing scanned yet') + scanBox() + welcome();
+  const local = M.accounts.filter(a => a.kind === 'local'), mail = M.accounts.filter(a => a.kind === 'email');
+  const tiles = [['Accounts found', M.accounts.length, ''], ['Windows admins', M.admins, M.admins > 2 ? 't-warn' : ''],
+    ['In a data breach', M.breached, M.breached ? 't-bad' : ''], ['Emails checked', mail.filter(a => a.breach_tone !== 'muted').length, '']]
+    .map((t, i) => `<div class="tile" style="animation-delay:${i * 60}ms"><div class="mono label">${t[0]}</div><div class="big ${t[2]}">${t[1]}</div></div>`).join('');
+  const tabs = [['all', `All (${M.accounts.length})`], ['attention', 'Needs attention'], ['windows', 'Windows accounts'], ['email', 'Email addresses'], ['breach', 'In a breach'], ['admins', 'Admins']]
+    .map(([k, l]) => `<button class="tab ${tab.accounts === k ? 'on' : ''}" data-tab="accounts:${k}">${l}</button>`).join('');
+  const list = M.accounts.filter(a => accFilter(a, tab.accounts));
+  const a = M.accounts.find(x => x.id === sel.account);
+  const rows = list.map((x, i) => `<tr class="r ${x.id === sel.account ? 'sel' : ''}" data-account="${esc(x.id)}" style="animation-delay:${i * 40}ms">
+    <td><div class="nm">${esc(x.name)}</div><div class="sub">${esc(x.sub)}</div></td>
+    ${x.kind === 'local' ? `<td class="${tone(x.c1_tone)}">${esc(x.c1)}</td><td class="${tone(x.c3_tone)}">${esc(x.c3)}</td><td class="t-muted">Not checked</td><td class="${tone(x.c4_tone)}">${esc(x.c4)}</td>`
+      : `<td class="t-muted">No</td><td class="t-muted">Unknown</td><td class="${tone(x.breach_tone)}">${esc(x.breach_text)}</td><td class="t-muted">Unknown</td>`}
+    <td>${chip(x.status)}</td></tr>`).join('');
+  const detail = a ? `<aside class="detail"><button class="x" data-close="account" aria-label="Close">×</button>
+    <div class="mono label">${esc(a.sub)}</div><h3>${esc(a.name)}</h3>
+    ${a.kind === 'local' ? `<div class="kv"><div><div class="k">On PC</div><div class="v">${esc(a.belongs)}</div></div><div><div class="k">Last sign-in</div><div class="v">${esc(a.last)}</div></div></div>` : ''}
+    <div class="mono label">Checks</div><div class="checks">${a.checks.map(c => `<div class="c"><span>${esc(c.label)}</span><b class="${tone(c.tone)}">${esc(c.value)}</b></div>`).join('')}</div>
+    ${a.kind === 'email' ? '<div class="muted" style="font-size:14px;line-height:1.5">2-step sign-in and password strength can\'t be seen from outside the account. They\'re on the Reports checklist to confirm with the owner.</div>' : ''}
+    ${(() => { const fs = M.findings.filter(f => f.where.includes(a.name)); return fs.length ? `<div class="mono label">What to fix</div>${fs.map(f => `<div class="fixlink" data-finding="${esc(f.id)}"><span>${esc(f.title)}</span><span>Open</span></div>`).join('')}` : ''; })()}
+    <div class="actions" style="justify-content:flex-end"><button class="btn" data-close="account">Back to list</button></div></aside>` : '';
+  return crumb(4) + head('Accounts', `Windows accounts on scanned PCs, and email addresses checked for data breaches · Select an account for details`,
+    `<button class="btn" data-act="client">Add email addresses</button><button class="btn pri" data-act="breaches" ${scan ? 'disabled' : ''}>Check for breaches</button>`) + scanBox() +
+    `<div class="tiles">${tiles}</div><div class="tabs">${tabs}</div><div class="split"><div class="list">${list.length ? `<table class="t"><thead><tr><th>Account</th><th>Admin</th><th>Password</th><th>Data breaches</th><th>Last sign-in</th><th>Status</th></tr></thead><tbody>${rows}</tbody></table>`
+      : `<div class="empty">${tab.accounts === 'email' || tab.accounts === 'breach' ? 'No email addresses added yet. Press Add email addresses.' : 'No accounts in this group.'}</div>`}</div>${detail}</div>`;
+}
+
+/* --------------------------------------------------------- findings --- */
+function findings() {
+  if (!M.has_scan) return crumb(5) + head('Findings and fixes', 'Nothing scanned yet') + scanBox() + welcome();
+  const open = M.findings.filter(f => !f.fixed);
+  const counts = M.score.counts;
+  const tabs = [['all', `All open (${open.length})`], ['critical', `Critical (${counts.critical})`], ['high', `High (${counts.high})`], ['medium', `Medium (${counts.medium})`], ['low', `Low (${counts.low})`], ['fixed', `Fixed (${M.findings.length - open.length})`]]
+    .map(([k, l]) => `<button class="tab ${tab.findings === k ? 'on' : ''}" data-tab="findings:${k}">${l}</button>`).join('');
+  const list = tab.findings === 'fixed' ? M.findings.filter(f => f.fixed) : tab.findings === 'all' ? open : open.filter(f => f.sev === tab.findings);
+  if (!sel.finding || !M.findings.find(f => f.id === sel.finding)) sel.finding = list.length ? list[0].id : null;
+  const f = M.findings.find(x => x.id === sel.finding);
+  const rows = list.map((x, i) => `<div class="frow ${x.id === sel.finding ? 'sel' : ''} ${x.fixed ? 'fixed' : ''}" data-select-finding="${esc(x.id)}" style="animation-delay:${i * 35}ms">${chip(x.fixed ? 'fixed' : x.sev)}<div class="txt"><div class="ttl">${esc(x.title)}</div><div class="where">${esc(x.where)}</div></div><span class="st">${x.fixed ? 'Fixed' : x.in_report ? 'Open' : 'Left out'}</span></div>`).join('');
+  const detail = f ? `<aside class="detail" style="flex-basis:620px;gap:20px"><div style="display:flex;gap:16px;align-items:center">${chip(f.sev)}<span class="muted">${esc(f.where)}</span></div>
+    <h3 class="serif" style="font-size:36px;font-weight:400;margin:0">${esc(f.title)}</h3>
+    <div class="mono label">Why it matters</div><div class="why">${esc(f.why)}</div>
+    <div class="mono label">How to fix it</div><div class="steps">${f.steps.map((s, i) => `<div><span>${String(i + 1).padStart(2, '0')}</span><span>${esc(s)}</span></div>`).join('')}</div>
+    <div class="metrics"><div><span class="mono label">Effort</span><b>${esc(f.effort)}</b></div><div><span class="mono label">Score gain</span><b>${f.fixed ? '—' : '+' + f.gain}</b></div><div><span class="mono label">Status</span><b>${f.fixed ? 'Fixed' : 'Open'}</b></div></div>
+    <div class="actions"><button class="btn pri" data-fix="${esc(f.id)}" id="fixBtn">${f.fixed ? 'Mark as open again' : 'Mark as fixed'}</button><button class="btn" data-inreport="${esc(f.id)}">${f.in_report ? 'Leave out of report' : 'Add to report'}</button></div>
+    ${f.fixed ? `<div class="muted" style="font-size:14px">Marked fixed on ${esc(f.fixed_on)}. If the next scan still finds it, it opens again.</div>` : ''}</aside>` : '';
+  return crumb(5) + head('Findings and fixes', `${open.length} open · Sorted by severity · Select a finding for fix steps`,
+    `${f ? `<button class="btn pri" data-inreport="${esc(f.id)}">${f.in_report ? 'In report ✓' : '+ Add to report'}</button>` : ''}`) + scanBox() +
+    `<div class="tabs">${tabs}</div><div class="split"><div class="list" style="border:1px solid var(--line)">${rows || '<div class="empty" style="border:0">Nothing here.</div>'}</div>${detail}</div>`;
+}
+
+/* ---------------------------------------------------------- reports --- */
+const CHECKLIST = [
+  ['router_password', 'Router admin password changed from the factory one', 'Sign in to the router and check it isn\'t the one printed on its sticker.'],
+  ['router_firmware', 'Router firmware is up to date', 'The router\'s admin page shows its firmware version and whether an update is available.'],
+  ['guest_wifi', 'Guest Wi-Fi has a password and is kept apart from staff devices', ''],
+  ['mfa_email', '2-step sign-in is on for every email account', 'Microsoft 365 or Google Workspace admin centre lists who has it.'],
+  ['mfa_money', '2-step sign-in is on for banking, domain and cloud admin logins', ''],
+  ['backups', 'Backups run by themselves, and a restore was tested in the last 3 months', ''],
+  ['offsite', 'A copy of the backup is kept off-site or in the cloud', ''],
+  ['leavers', 'Former staff accounts are switched off everywhere', 'Email, cloud apps, Wi-Fi password, door codes.'],
+  ['passwords', 'Staff use a password manager, not a notebook or one shared password', ''],
+  ['phones', 'Work phones and tablets have a passcode and automatic updates', ''],
+  ['iot', 'Cameras, printers and smart devices have their default passwords changed', ''],
+];
+function reports() {
+  const kinds = [['full', 'Full technical report'], ['summary', 'Client summary'], ['checklist', 'Checklist']];
+  const tabs = kinds.map(([k, l]) => `<button class="tab ${sel.report === k ? 'on' : ''}" data-report="${k}">${l}</button>`).join('');
+  if (!M.has_scan) return crumb(6) + head('Reports', 'Client-ready audit summaries · Run a scan first') + scanBox() + welcome();
+  const s = M.score;
+  const hist = M.history.map((h, i) => `<div class="ritem ${i === 0 ? 'sel' : ''}" style="animation-delay:${i * 50}ms"><b>${i === 0 ? 'Latest scan' : 'Earlier scan'}</b><div>${esc(h.date)} · Score ${h.score}${M.pcs.length > 1 ? ' · ' + esc(h.computer) : ''}</div></div>`).join('');
+  const inReport = M.findings.filter(f => !f.fixed && f.in_report);
+  const top = inReport.slice(0, 4);
+  const diff = M.prev_score == null ? '—' : `${s.score - M.prev_score >= 0 ? '+' : ''}${s.score - M.prev_score}`;
+  const headBlock = `<div style="display:flex;justify-content:space-between;gap:20px"><div><div class="mono label">${sel.report === 'summary' ? 'Security summary' : sel.report === 'checklist' ? 'Security checklist' : 'Security audit report'}</div><h2 class="serif">${esc(M.client.name)}</h2>
+    <div class="muted" style="margin-top:10px">Full audit · ${esc(M.scanned_date)} · Prepared by ${esc(M.business || 'you')}</div></div>
+    <div style="text-align:right"><div style="font-size:64px;font-weight:700;color:var(--blue);line-height:1">${s.score}</div><div class="mono label" style="margin-top:8px">Out of 100</div></div></div>`;
+  let body;
+  if (sel.report === 'checklist') {
+    const ck = M.client.checklist || {};
+    body = headBlock + `<h4 class="serif">Check by hand</h4><div class="muted">These can't be read by a scan. Tick each one once you've confirmed it.</div>
+      ${CHECKLIST.map(([k, t, sub]) => `<div class="check-row ${ck[k] ? 'on' : ''}" data-check="${k}"><span class="box">${ck[k] ? '✓' : ''}</span><div><div>${esc(t)}</div>${sub ? `<div class="sub">${esc(sub)}</div>` : ''}</div></div>`).join('')}
+      <h4 class="serif">From the scan</h4>${M.findings.filter(f => f.in_report).map(f => `<div class="check-row ${f.fixed ? 'on' : ''}" data-fix="${esc(f.id)}"><span class="box">${f.fixed ? '✓' : ''}</span><div><div>${esc(f.title)}</div><div class="sub">${esc(f.where)}</div></div></div>`).join('')}`;
+  } else {
+    const good = (M.devices.find(d => d.this_pc) || {checks: []}).checks.filter(c => c.tone === 'good').map(c => c.label);
+    body = headBlock + `<div class="three"><div><span class="mono label">Open findings</span><b>${inReport.length}</b></div><div><span class="mono label">Critical</span><b class="${s.counts.critical ? 't-bad' : ''}">${s.counts.critical}</b></div><div><span class="mono label">Change since last</span><b>${diff}</b></div></div>
+      <h4 class="serif">Summary</h4><div class="why">${esc(M.summary)}</div>
+      ${sel.report === 'summary' && good.length ? `<h4 class="serif">Already working well</h4><div class="why">${esc(good.join(' · '))}</div>` : ''}
+      <h4 class="serif">Top actions</h4>${top.map((f, i) => `<div class="act"><span>${String(i + 1).padStart(2, '0')}</span><span>${esc(f.title)}</span>${chip(f.sev)}</div>`).join('') || '<div class="why">Nothing open.</div>'}
+      ${sel.report === 'full' ? `<h4 class="serif">Inside the full report</h4><div class="why">Devices (${M.devices.length}) · Network and Wi-Fi · Open ports · Accounts (${M.accounts.length}) · Email domain · Every finding with fix steps · Checklist · Sign-off page</div>` : ''}`;
+  }
+  return crumb(6) + head('Reports', 'Client-ready audit summaries · Export saves a PDF and opens it',
+    `<button class="btn" data-act="reportsFolder">Open reports folder</button><button class="btn pri" data-act="pdf" id="pdfBtn">Export PDF</button>`) +
+    `<div class="tabs">${tabs}</div><div class="split"><div class="rlist">${hist}</div><div class="preview" key="${sel.report}">${body}</div></div>`;
+}
+
+/* ------------------------------------------------------------ modal --- */
+function openModal(kind) {
+  const c = M.client;
+  let html = '';
+  if (kind === 'client') {
+    html = `<h3 class="serif">Who are you auditing?</h3>
+      <div class="field"><label>Business or person</label><input id="f-name" value="${esc(c.name)}" placeholder="e.g. Harbour Dental"></div>
+      <div class="field"><label>Their email domain (optional)</label><input id="f-domain" value="${esc(c.email_domain)}" placeholder="e.g. harbourdental.com.au"><div class="help">Checks the records that stop fake emails in their name.</div></div>
+      <div class="field"><label>Staff email addresses (optional)</label><textarea id="f-emails" rows="4" placeholder="One per line">${esc((c.emails || []).join('\n'))}</textarea><div class="help">Checked against known data breaches using the free XposedOrNot service. Only the addresses are sent.</div></div>
+      <div class="field"><label>Your business name, for reports</label><input id="f-business" value="${esc(M.business)}"></div>
+      ${M.clients.filter(n => n !== c.name).length ? `<div class="field"><label>Or switch to an earlier client</label><div class="actions" style="justify-content:flex-start">${M.clients.filter(n => n !== c.name).map(n => `<button class="btn small" data-switch="${esc(n)}">${esc(n)}</button>`).join('')}</div></div>` : ''}
+      <div class="actions"><button class="btn" data-act="closeModal">Cancel</button><button class="btn pri" data-act="saveClient">Save</button></div>`;
+  } else if (kind === 'addpc') {
+    html = `<h3 class="serif">Add another PC</h3>
+      <p>Each Windows PC is checked by running this app on it. The easy way at a client's site:</p>
+      <div class="steps" style="gap:12px"><div><span>01</span><span>Copy the whole Security Audit folder to a USB stick.</span></div><div><span>02</span><span>On each PC, run Security Audit.exe from the stick and press Run scan.</span></div><div><span>03</span><span>Results collect in the stick's Audit data folder and show up here as extra devices.</span></div></div>
+      <p>Got a results file some other way? Import it.</p>
+      <div class="actions"><button class="btn" data-act="closeModal">Close</button><button class="btn" data-act="openData">Open Audit data folder</button><button class="btn pri" data-act="import">Import results file</button></div>`;
+  }
+  $('modal').innerHTML = html;
+  $('veil').classList.add('on');
+  const first = $('modal').querySelector('input');
+  if (first) first.focus();
+}
+const closeModal = () => $('veil').classList.remove('on');
+
+/* ------------------------------------------------------------ guide --- */
+const GUIDE = [
+  {key: 'client', title: 'Name who you\'re auditing', text: 'Press here and type the business name. Email domain and staff emails are optional extras. Only scan networks you own or have permission to check.',
+    target: () => $('auditing'), done: () => !!M.client.name},
+  {key: 'scan', title: 'Run the scan', text: 'Press Run scan. It takes a minute or two. Nothing on the PC or network is changed.', page: 'overview',
+    target: () => $('scanBtn'), done: () => M.has_scan},
+  {key: 'score', title: 'Here\'s the score', text: 'Higher is safer. Critical items keep it under 75 until they\'re fixed. Below it, the top risks are listed in order.', page: 'overview',
+    target: () => $('scoreCard'), done: () => false, next: 'Next'},
+  {key: 'findings', title: 'See how to fix each one', text: 'Open Findings. Each one explains why it matters and gives the steps. Press Mark as fixed when it\'s done.',
+    target: () => $('nav-findings'), done: () => page === 'findings'},
+  {key: 'fix', title: 'Mark things off as you go', text: 'After fixing something, press Mark as fixed. Run the scan again later to confirm it\'s really gone.', page: 'findings',
+    target: () => $('fixBtn'), done: () => false, next: 'Next'},
+  {key: 'report', title: 'Export the client report', text: 'Open Reports, pick the kind of report, and press Export PDF. It saves the PDF and opens it.',
+    target: () => page === 'reports' ? $('pdfBtn') : $('nav-reports'), done: () => !!(M.guide_step === 'pdf'), next: 'Finish'},
+];
+let guideOn = false;
+let guideSkip = new Set();
+function guideStep() { return GUIDE.find(s => !guideSkip.has(s.key) && !s.done()); }
+function guideTick() {
+  const ring = $('ring'), bub = $('bubble');
+  if (!guideOn || !M) { ring.style.display = 'none'; bub.style.display = 'none'; return; }
+  const step = guideStep();
+  if (!step) { guideFinish(); return; }
+  const n = GUIDE.indexOf(step) + 1;
+  bub.innerHTML = `<div class="n mono">Step ${n} of ${GUIDE.length}</div><div class="h">${step.title}</div><div class="b">${scan && step.key === 'scan' ? 'Scanning now. The bar shows what it\'s checking.' : step.text}</div>
+    <div class="bt"><button class="q" data-guide="hide">Hide guide</button>${step.next ? `<button class="go" data-guide="next">${step.next}</button>` : ''}</div>`;
+  const t = step.target();
+  bub.style.display = 'flex';
+  const W = window.innerWidth, H = window.innerHeight, bw = 340, bh = bub.offsetHeight;
+  if (t && t.offsetParent) {
+    const r = t.getBoundingClientRect();
+    ring.style.display = 'block';
+    Object.assign(ring.style, {left: `${r.left - 6}px`, top: `${r.top - 6}px`, width: `${r.width + 12}px`, height: `${r.height + 12}px`});
+    let x = r.left, y = r.bottom + 16;
+    if (r.left < 300) { x = r.right + 18; y = Math.max(12, r.top - 10); }           // sidebar: to the right
+    else if (y + bh > H - 10) { y = r.top - bh - 16; }
+    if (x + bw > W - 12) x = W - bw - 12;
+    if (y < 10) y = 10;
+    bub.style.left = `${x}px`; bub.style.top = `${y}px`;
+  } else {
+    ring.style.display = 'none';
+    bub.style.left = `${W - bw - 30}px`; bub.style.top = '90px';
+  }
+}
+function guideFinish() {
+  guideOn = false;
+  guideTick();
+  api && api.guide('done');
+}
+setInterval(guideTick, 500);
+
+/* ----------------------------------------------------------- events --- */
+document.addEventListener('click', (e) => {
+  const el = e.target.closest('[data-go],[data-act],[data-tab],[data-device],[data-account],[data-finding],[data-select-finding],[data-close],[data-fix],[data-inreport],[data-report],[data-check],[data-switch],[data-guide]');
+  if (!el) return;
+  const d = el.dataset;
+  if (d.guide === 'hide') return guideFinish();
+  if (d.guide === 'next') { const s = guideStep(); if (s) { if (s.key === 'report') return guideFinish(); guideSkip.add(s.key); const nx = guideStep(); if (nx && nx.page) go(nx.page); } return guideTick(); }
+  if (d.go) return go(d.go);
+  if (d.tab) { const [p, k] = d.tab.split(':'); tab[p] = k; return render(); }
+  if (d.device) { if (d.goto) return go('devices', {device: d.device}); sel.device = sel.device === d.device ? null : d.device; return render(); }
+  if (d.account) { sel.account = sel.account === d.account ? null : d.account; return render(); }
+  if (d.finding) { tab.findings = 'all'; const f = M.findings.find(x => x.id === d.finding); if (f && f.fixed) tab.findings = 'fixed'; return go('findings', {finding: d.finding}); }
+  if (d.selectFinding) { sel.finding = d.selectFinding; return render(); }
+  if (d.close) { sel[d.close] = null; return render(); }
+  if (d.fix) { const f = M.findings.find(x => x.id === d.fix); return api.markFixed(d.fix, !(f && f.fixed)); }
+  if (d.inreport) { const f = M.findings.find(x => x.id === d.inreport); return api.setInReport(d.inreport, !(f && f.in_report)); }
+  if (d.report) { sel.report = d.report; return render(); }
+  if (d.check) { const ck = M.client.checklist || {}; return api.setChecklist(d.check, !ck[d.check]); }
+  if (d.switch) { closeModal(); return api.switchClient(d.switch); }
+  switch (d.act) {
+    case 'scan': justDone = ''; return api.runScan();
+    case 'outside': return api.checkOutside();
+    case 'breaches': if (!(M.client.emails || []).length) return openModal('client'); return api.checkBreaches();
+    case 'client': return openModal('client');
+    case 'addpc': return openModal('addpc');
+    case 'closeModal': return closeModal();
+    case 'saveClient': {
+      const name = $('f-name').value.trim();
+      if (!name) { $('f-name').focus(); return; }
+      api.saveClient(JSON.stringify({name, email_domain: $('f-domain').value.trim(), business: $('f-business').value.trim(),
+        emails: $('f-emails').value.split(/[\s,;]+/).map(s => s.trim()).filter(s => s.includes('@'))}));
+      return closeModal();
+    }
+    case 'pdf': return api.exportPdf(sel.report);
+    case 'reportsFolder': return api.openFolder('reports');
+    case 'openData': return api.openFolder('data');
+    case 'import': closeModal(); return api.importScan();
+  }
+});
+$('auditing').addEventListener('click', () => openModal('client'));
+$('guideBtn').addEventListener('click', () => { guideSkip = new Set(); guideOn = true; api.guide('restart'); guideTick(); });
+$('folderBtn').addEventListener('click', () => api.openFolder('data'));
+$('veil').addEventListener('click', (e) => { if (e.target.id === 'veil') closeModal(); });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeModal(); });
+window.addEventListener('resize', guideTick);
+
+function toast(msg) {
+  const t = document.createElement('div');
+  t.className = 'toast';
+  t.textContent = msg;
+  document.body.appendChild(t);
+  setTimeout(() => t.remove(), 4200);
+}
+
+function setModel(json) {
+  const first = !M;
+  M = JSON.parse(json);
+  render();
+  if (first && !M.guide_done) { guideOn = true; }
+  guideTick();
+}
+
+/* ----------------------------------------------------------- start --- */
+$('logo').innerHTML = logo();
+$('wave').innerHTML = wave();
+window.__demo = (json) => setModel(json);   // used by tests without Python
+if (window.qt && window.QWebChannel) {
+  new QWebChannel(qt.webChannelTransport, (ch) => {
+    api = ch.objects.bridge;
+    api.modelChanged.connect(setModel);
+    api.progress.connect((text, pct) => { scan = pct >= 0 ? {text, pct} : null; render(); });
+    api.finished.connect((msg) => { scan = null; justDone = msg; render(); setTimeout(() => { justDone = ''; if (page === 'overview') render(); }, 12000); });
+    api.toast.connect(toast);
+    api.getModel(setModel);
+  });
+}

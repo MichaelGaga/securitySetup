@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Security Audit</title>
+<link rel="stylesheet" href="app.css">
+<script src="qrc:///qtwebchannel/qwebchannel.js"></script>
+</head>
+<body>
+<nav class="side" aria-label="Main">
+  <div class="brand"><span id="logo"></span><div><div class="name serif">Security Audit</div><div class="tag mono" id="version"></div></div></div>
+  <div id="navs"></div>
+  <div class="wave" id="wave" aria-hidden="true"></div>
+  <div class="auditing" id="auditing" title="Change who you're auditing">
+    <div class="mono label" style="font-size:11px">Auditing</div>
+    <div class="who" id="who">Nobody yet</div>
+    <div class="sub" id="whosub">Press here to start</div>
+  </div>
+  <div class="side-links"><button id="guideBtn">Show guide</button><button id="folderBtn">Audit data folder</button></div>
+</nav>
+<main id="main">
+  <section class="page" id="p-overview"></section>
+  <section class="page" id="p-devices"></section>
+  <section class="page" id="p-network"></section>
+  <section class="page" id="p-accounts"></section>
+  <section class="page" id="p-findings"></section>
+  <section class="page" id="p-reports"></section>
+</main>
+<div class="veil" id="veil"><div class="modal" id="modal"></div></div>
+<div class="ring" id="ring" style="display:none"></div>
+<div class="bubble" id="bubble" style="display:none"></div>
+<script src="app.js"></script>
+</body>
+</html>

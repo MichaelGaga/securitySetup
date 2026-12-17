@@ -1,0 +1,33 @@
+"""The main window: a web view showing the screens in assets/ui, linked to Python."""
+
+from PySide6.QtCore import QUrl
+from PySide6.QtGui import QIcon
+from PySide6.QtWebChannel import QWebChannel
+from PySide6.QtWebEngineCore import QWebEngineSettings
+from PySide6.QtWebEngineWidgets import QWebEngineView
+from PySide6.QtWidgets import QMainWindow
+
+from . import APP_NAME
+from .bridge import Bridge
+from .paths import resource
+from .store import Store
+
+
+class Window(QMainWindow):
+    def __init__(self, store: Store):
+        super().__init__()
+        self.setWindowTitle(APP_NAME)
+        self.setWindowIcon(QIcon(str(resource("icon.png"))))
+        self.resize(1520, 960)
+        self.setMinimumSize(1100, 700)
+        self.view = QWebEngineView(self)
+        s = self.view.settings()
+        s.setAttribute(QWebEngineSettings.LocalContentCanAccessFileUrls, True)
+        s.setAttribute(QWebEngineSettings.LocalContentCanAccessRemoteUrls, False)
+        self.bridge = Bridge(store, self)
+        self.channel = QWebChannel(self.view.page())
+        self.channel.registerObject("bridge", self.bridge)
+        self.view.page().setWebChannel(self.channel)
+        self.view.setContextMenuPolicy(self.view.contextMenuPolicy().NoContextMenu)
+        self.setCentralWidget(self.view)
+        self.view.load(QUrl.fromLocalFile(str(resource("ui/index.html"))))

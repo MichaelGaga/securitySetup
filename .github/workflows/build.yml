@@ -1,0 +1,69 @@
+name: Build Windows exe
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install packages
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt pyinstaller pytest
+
+      - name: Run the tests
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: python -m pytest -q
+
+      - name: Build the exe
+        run: pyinstaller --noconfirm --clean secaudit.spec
+
+      # Runs a real, read-only scan of the build machine and its network, makes a report
+      # and draws every screen. Results are kept as a download on the run's page.
+      - name: Self-test the built app on real data
+        timeout-minutes: 12
+        env:
+          SECAUDIT_SELFTEST_DIR: ${{ runner.temp }}\selftest
+        run: |
+          $exe = "dist\Security Audit\Security Audit.exe"
+          $p = Start-Process -FilePath $exe -ArgumentList "--selftest" -PassThru
+          $null = $p.Handle  # keeps the exit code readable
+          if (-not $p.WaitForExit(600000)) { $p.Kill(); throw "Self-test hung" }
+          Get-Content "$env:SECAUDIT_SELFTEST_DIR\selftest.txt" -ErrorAction SilentlyContinue
+          if ($p.ExitCode -ne 0) { throw "Self-test failed with code $($p.ExitCode)" }
+
+      - name: Keep the self-test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: selftest
+          path: ${{ runner.temp }}\selftest
+          if-no-files-found: ignore
+
+      - name: Zip the app for the download page
+        run: |
+          Remove-Item "dist\Security Audit\Audit data" -Recurse -Force -ErrorAction SilentlyContinue
+          Compress-Archive -Path "dist\Security Audit" -DestinationPath Security-Audit-Windows.zip
+
+      - name: Put the zip on the Latest release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ver = (Select-String -Path secaudit\__init__.py -Pattern '__version__ = "([^"]+)"').Matches[0].Groups[1].Value
+          $date = Get-Date -Format "dd-MMM-yyyy"
+          gh release delete latest --yes --cleanup-tag 2>$null
+          gh release create latest Security-Audit-Windows.zip --title "Security Audit $ver - built $date" --notes "Unzip, then run Security Audit.exe. To audit several PCs, copy the whole folder to a USB stick and run it on each one: results collect in its Audit data folder."
