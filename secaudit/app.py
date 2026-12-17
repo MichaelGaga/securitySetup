@@ -56,12 +56,17 @@ def selftest() -> int:
 
         m = view.build(store)
         facts = scan["facts"]
+        from . import ps
+        if ps.IS_WINDOWS and not facts["os"].get("caption"):
+            raise AssertionError("couldn't read this PC's settings: " + ps.last_error)
         pc = m["devices"][0]
         lines.append(f"PC: {pc['name']} · {pc['os']} ({pc['os_note']}) · antivirus {pc['av']} · firewall {pc['fw']} · disk {pc['enc']}")
         missing = [k for k in ("os", "hardware", "defender", "firewall", "local_users", "admins", "listening", "net") if not facts.get(k)]
         lines.append(f"Facts read: {len([k for k in facts if facts.get(k)])} · empty: {', '.join(missing) or 'none'}")
         lines.append(f"Network {m['network'].get('range')} · {len(m['devices'])} devices · public address {'found' if m['network'].get('public_ip') else 'not found'}"
                      f" · {len(m['network']['open_from_internet'])} open from internet")
+        lines.append("Listening ports: " + ", ".join(str(x.get("port")) for x in (facts.get("listening") or [])[:20]))
+        lines.append("Wi-Fi/net: " + json.dumps(facts.get("net"))[:400])
         pu = facts.get("pending_updates")
         lines.append(f"Pending updates: {'not read' if not pu else len(pu.get('updates') or [])}")
         lines.append(f"Score {m['score']['score']} ({m['score']['grade']}) · {m['score']['open']} findings: {m['score']['counts']}")
