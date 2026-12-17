@@ -5,7 +5,7 @@ let api = null;            // the Python side, through Qt's web channel
 let M = null;              // the current model
 let page = 'overview';
 const sel = {device: null, account: null, finding: null, report: 'full'};
-const tab = {devices: 'all', network: 'router', accounts: 'all', findings: 'all'};
+const tab = {devices: 'all', network: 'router', accounts: 'all', findings: 'all', netview: ''};
 let scan = null;           // {text, pct} while a scan runs
 let justDone = '';
 
@@ -24,7 +24,26 @@ const ICONS = {
   accounts: '<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>',
   findings: '<path d="M12 3 2 20h20L12 3z"/><path d="M12 10v4M12 17.5v.5"/>',
   reports: '<path d="M6 2h9l5 5v15H6z"/><path d="M14 2v6h6M9 13h6M9 17h6"/>',
+  router: '<rect x="2" y="13" width="20" height="7" rx="2"/><path d="M6 16.5h.01M10 16.5h.01M8 13V9M16 13V9M5 7a8 8 0 0 1 6-3M19 7a8 8 0 0 0-6-3"/>',
+  phone: '<rect x="6" y="2" width="12" height="20" rx="2.5"/><path d="M11 18h2"/>',
+  laptop: '<rect x="4" y="4" width="16" height="11" rx="1.5"/><path d="M2 19h20"/>',
+  printer: '<path d="M6 9V3h12v6"/><rect x="3" y="9" width="18" height="8" rx="2"/><path d="M7 14h10v7H7z"/>',
+  camera: '<rect x="2" y="7" width="14" height="10" rx="2"/><path d="m16 11 6-3v8l-6-3"/><circle cx="9" cy="12" r="2"/>',
+  tv: '<rect x="2" y="4" width="20" height="13" rx="2"/><path d="M7 21h10"/>',
+  speaker: '<rect x="6" y="2" width="12" height="20" rx="3"/><circle cx="12" cy="14" r="3.5"/><path d="M12 6.5h.01"/>',
+  storage: '<rect x="3" y="3" width="18" height="7" rx="1.5"/><rect x="3" y="14" width="18" height="7" rx="1.5"/><path d="M7 6.5h.01M7 17.5h.01"/>',
+  game: '<path d="M6 8h12a4 4 0 0 1 3.9 4.9l-1 4.2a2.5 2.5 0 0 1-4.3 1.1L14 16h-4l-2.6 2.2a2.5 2.5 0 0 1-4.3-1.1l-1-4.2A4 4 0 0 1 6 8z"/><path d="M7 11v3M5.5 12.5h3M16 12h.01M18 13.5h.01"/>',
+  switch: '<rect x="2" y="8" width="20" height="8" rx="2"/><path d="M6 12h.01M9 12h.01M12 12h.01M15 12h.01M18 12h.01"/>',
+  chip: '<rect x="6" y="6" width="12" height="12" rx="1.5"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/>',
+  smart: '<path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-4 10.5c.8.8 1 1.5 1 2.5h6c0-1 .2-1.7 1-2.5A6 6 0 0 0 12 3z"/>',
+  unknown: '<circle cx="12" cy="12" r="9.5"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .8-1 1.5v.7M12 17h.01"/>',
+  globe: '<circle cx="12" cy="12" r="9.5"/><path d="M2.5 12h19M12 2.5c2.8 3 2.8 16 0 19M12 2.5c-2.8 3-2.8 16 0 19"/>',
 };
+const KIND_ICON = {'Router': 'router', 'Phone or tablet': 'phone', 'Phone, tablet or laptop': 'phone', 'Windows PC': 'devices',
+  'Windows laptop': 'laptop', 'Mac': 'laptop', 'This PC': 'devices', 'Printer': 'printer', 'Camera': 'camera',
+  'TV or media player': 'tv', 'Speaker': 'speaker', 'Network storage': 'storage', 'Games console': 'game',
+  'Network equipment': 'switch', 'Small computer (Raspberry Pi)': 'chip', 'Smart device': 'smart', 'Unknown device': 'unknown'};
+const kindIcon = d => d.router ? (/hotspot/i.test(d.kind || '') ? (/windows/i.test(d.kind) ? 'laptop' : 'phone') : 'router') : KIND_ICON[d.kind] || (d.deep ? 'devices' : 'unknown');
 const icon = (k, size = 20, stroke = 'currentColor', w = 1.8) =>
   `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="${stroke}" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[k]}</svg>`;
 const PAGES = [['overview', 'Overview'], ['devices', 'Devices'], ['network', 'Network'], ['accounts', 'Accounts'], ['findings', 'Findings'], ['reports', 'Reports']];
@@ -205,6 +224,39 @@ function devices() {
 }
 
 /* ---------------------------------------------------------- network --- */
+/* A picture of the network: the internet, the router, and every device around it by type. */
+const KIND_ORDER = ['This PC', 'Windows PC', 'Windows laptop', 'Mac', 'Small computer (Raspberry Pi)', 'Phone or tablet', 'Phone, tablet or laptop',
+  'Printer', 'Network storage', 'TV or media player', 'Speaker', 'Games console', 'Camera', 'Smart device', 'Network equipment', 'Unknown device'];
+const LINE = {critical: '#c4122f', high: '#d86a00', medium: '#b08400'};
+function netMap(list, n) {
+  const router = list.find(d => d.router) || null;
+  const rest = list.filter(d => d !== router)
+    .map(d => ({d, k: d.this_pc ? 'This PC' : d.kind}))
+    .sort((a, b) => (KIND_ORDER.indexOf(a.k) + 99) % 99 - (KIND_ORDER.indexOf(b.k) + 99) % 99 || a.d.ip.localeCompare(b.d.ip, undefined, {numeric: true}))
+    .map(x => x.d);
+  const two = rest.length > 10, H = two ? 760 : 640;
+  const hub = {x: 50, y: 52};
+  const spots = rest.map((d, i) => {
+    const ring = two ? i % 2 : 1;
+    const a = (-60 + 300 * (i + 0.5) / rest.length) * Math.PI / 180;
+    const rx = ring ? 42 : 27, ry = ring ? 40 : 25;
+    return {d, x: hub.x + rx * Math.cos(a), y: hub.y + ry * Math.sin(a)};
+  });
+  const node = (d, x, y, i, extra = '') => `<button class="node ${d.id === sel.device ? 'on' : ''} sv-${esc(d.status)} ${extra}" data-device="${esc(d.id)}" style="left:${x}%;top:${y}%;animation-delay:${200 + i * 45}ms">
+    <span class="ic">${icon(kindIcon(d), 22)}</span><span class="tx"><b>${esc(d.name)}</b><small>${esc(d.this_pc ? 'This PC' : d.kind)}</small><small class="mono">${esc(d.ip)}</small></span>${d.this_pc ? '<i class="you">You</i>' : ''}</button>`;
+  const line = (x1, y1, x2, y2, st, i, dash = '') => `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" ${dash} style="animation-delay:${i * 45}ms" stroke="${LINE[st] || '#9fb6ee'}"/>`;
+  const lines = [line(50, 7, hub.x, hub.y, '', 0, 'class="up"')].concat(spots.map((p, i) => line(hub.x, hub.y, p.x, p.y, p.d.status, i + 1))).join('');
+  const counts = {};
+  list.forEach(d => { const k = d.this_pc ? 'This PC' : d.kind; counts[k] = (counts[k] || 0) + 1; });
+  const legend = Object.keys(counts).sort((a, b) => (KIND_ORDER.indexOf(a) + 99) % 99 - (KIND_ORDER.indexOf(b) + 99) % 99)
+    .map(k => `<span>${icon(/hotspot/i.test(k) ? (/windows/i.test(k) ? 'laptop' : 'phone') : KIND_ICON[k] || 'unknown', 16)} ${counts[k]} ${esc(k)}</span>`).join('');
+  return `<div class="map" style="height:${H}px"><svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">${lines}</svg>
+    <div class="node cloud" style="left:50%;top:7%"><span class="ic">${icon('globe', 22)}</span><span class="tx"><b>Internet</b><small class="mono">${esc(n.public_ip || 'Public address unknown')}</small></span></div>
+    ${router ? node(router, hub.x, hub.y, 0, 'hub') : `<div class="node hub cloud" style="left:${hub.x}%;top:${hub.y}%"><span class="ic">${icon('router', 22)}</span><span class="tx"><b>Router</b><small>Not found</small></span></div>`}
+    ${spots.map((p, i) => node(p.d, p.x, p.y, i + 1)).join('')}</div>
+    <div class="legend">${legend}</div>`;
+}
+
 function network() {
   if (!M.has_scan) return crumb(3) + head('Network', 'Nothing scanned yet') + scanBox() + welcome();
   const n = M.network;
@@ -212,7 +264,7 @@ function network() {
   const wifiOpen = n.wifi.filter(w => w.tone === 'bad');
   const crit = n.open_from_internet.filter(o => o.sev === 'critical').length;
   const tiles = [
-    ['Router', routerBad ? 'Needs work' : 'Looks fine', n.router_rows.filter(r => r.tone === 'bad' || r.tone === 'warn').map(r => r.label).slice(0, 2).join(', ') || 'Check password and firmware by hand', 'router'],
+    n.hotspot ? ['Internet from', n.hotspot.replace(' hotspot', ''), 'A hotspot, not a router', 'router'] : ['Router', routerBad ? 'Needs work' : 'Looks fine', n.router_rows.filter(r => r.tone === 'bad' || r.tone === 'warn').map(r => r.label).slice(0, 2).join(', ') || 'Check password and firmware by hand', 'router'],
     ['Wi-Fi', n.wifi.length ? plural(n.wifi.length, 'network') : 'Not on Wi-Fi', wifiOpen.length ? `${esc(wifiOpen[0].ssid)} is ${wifiOpen[0].security.toLowerCase()}` : n.wifi.length ? 'Security looks fine' : 'This PC uses a cable', 'router'],
     ['Open to internet', plural(n.open_from_internet.length, 'port'), n.internet_checked || n.open_from_internet.length ? (crit ? `${crit} critical` : 'None critical') : 'Couldn\'t check', 'ports'],
     ['Connected now', plural(n.devices_found, 'device'), n.unknown ? `${plural(n.unknown, 'unknown device')}` : 'All identified', 'devices'],
@@ -223,7 +275,7 @@ function network() {
   if (tab.network === 'router') {
     body = `<div class="row" style="align-items:flex-start"><section class="card rise" style="flex:1 1 420px"><h2 class="serif" style="padding-bottom:14px;border-bottom:1px solid var(--line)">Router settings</h2>
       <div class="rows">${n.router_rows.map(r => `<div class="c"><span>${esc(r.label)}</span><b class="${tone(r.tone)}">${esc(r.value)}</b></div>`).join('')}</div>
-      <div class="hint">Admin password and firmware can't be read from outside the router. Sign in to it at ${esc(n.gateway || 'its address')} and tick them off on the Reports checklist.</div></section>
+      <div class="hint">${n.hotspot ? `This PC gets its internet from a ${esc(n.hotspot.replace(' hotspot', ''))} sharing its connection, not from a router. A hotspot has no router settings to check. Keep its password long and turn it off when you're done.` : `Admin password and firmware can't be read from outside the router. Sign in to it at ${esc(n.gateway || 'its address')} and tick them off on the Reports checklist.`}</div></section>
       <section class="card rise" style="flex:1.4 1 520px;animation-delay:80ms"><h2 class="serif" style="padding-bottom:14px;border-bottom:1px solid var(--line)">Wi-Fi networks</h2>
       ${n.wifi.length ? `<table class="t" style="border:0;margin-top:6px"><thead><tr><th style="background:none">Name</th><th style="background:none">Security</th><th style="background:none">Band</th><th style="background:none">Signal</th><th style="background:none">Status</th></tr></thead><tbody>
       ${n.wifi.map(w => `<tr class="r"><td class="nm">${esc(w.ssid)}</td><td class="${tone(w.tone)}">${esc(w.security)}</td><td>${esc(w.band || w.radio)}</td><td>${esc(w.signal)}</td><td>${chip(w.status)}</td></tr>`).join('')}</tbody></table>`
@@ -241,7 +293,11 @@ function network() {
   } else if (tab.network === 'devices') {
     const lan = M.devices;
     const d = lan.find(x => x.id === sel.device);
-    body = `<div class="split"><div class="list"><table class="t"><thead><tr><th>Device</th><th>Type</th><th>Maker</th><th>Address</th><th>Answers on</th><th>Status</th></tr></thead><tbody>
+    const view = tab.netview || (lan.length > 1 ? 'map' : 'list');
+    const toggle = `<div class="seg"><button class="${view === 'map' ? 'on' : ''}" data-tab="netview:map">Map</button><button class="${view === 'list' ? 'on' : ''}" data-tab="netview:list">List</button></div>`;
+    body = view === 'map' ? `${toggle}<div class="split"><div class="list">${netMap(lan, n)}
+      <div class="hint">Lines show how each device reaches the internet. Red and orange lines lead to devices with something to fix. Select a device for everything it shares over the network.</div></div>${d ? devDetail(d) : ''}</div>`
+      : `${toggle}<div class="split"><div class="list"><table class="t"><thead><tr><th>Device</th><th>Type</th><th>Maker</th><th>Address</th><th>Answers on</th><th>Status</th></tr></thead><tbody>
       ${lan.map((x, i) => `<tr class="r ${x.id === sel.device ? 'sel' : ''}" data-device="${esc(x.id)}" style="animation-delay:${i * 30}ms"><td class="nm">${esc(x.name)}</td><td>${esc(x.this_pc ? 'This PC' : x.kind)}</td><td>${esc(x.vendor || '')}</td><td>${esc(x.ip)}<div class="sub">${esc(x.mac)}</div></td><td>${esc(x.deep ? (x.listening || []).slice(0, 5).map(l => l.port).join(', ') : ((x.services || []).map(s => s.port).slice(0, 6).join(', ') + ((x.services || []).length > 6 ? '...' : '') || 'None'))}</td><td>${chip(x.status)}</td></tr>`).join('')}</tbody></table>
       <div class="hint">Found by checking every address on ${esc(n.range || 'the network')}. Select a device to see everything it shares over the network. Some phones hide while asleep, so the count can change between scans.</div></div>${d ? devDetail(d) : ''}</div>`;
   } else {

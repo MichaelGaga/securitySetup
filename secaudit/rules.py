@@ -425,6 +425,32 @@ def wifi_rating(auth: str):
     return auth, "warn", None
 
 
+PHONE_MAKERS = ("apple", "samsung", "google", "xiaomi", "oppo", "oneplus", "motorola", "huawei", "vivo", "realme", "nokia", "sony mobile")
+
+
+def hotspot(router: Optional[Dict], lan_range: str, ssid: str = "") -> str:
+    """Tells a phone or PC sharing its internet apart from a real router. '' if it looks like a router."""
+    if not router:
+        return ""
+    ports, name = router.get("ports") or [], f"{ssid} {router.get('name') or ''}".lower()
+    maker = (router.get("vendor") or "").lower()
+    if 62078 in ports or lan_range.startswith("172.20.10.") or "iphone" in name or "ipad" in name:
+        return "iPhone hotspot"
+    if lan_range.startswith("192.168.137."):
+        return "Windows PC hotspot"
+    if lan_range.startswith("192.168.43.") or any(w in name for w in ("android", "galaxy", "pixel", "redmi", "oneplus", "moto")) \
+            or any(maker.startswith(m) for m in PHONE_MAKERS if m != "apple"):
+        return "Android phone hotspot"
+    if router.get("private_mac") or _private(router.get("mac") or ""):
+        return "Phone hotspot"  # real routers don't hide their hardware address; phones do
+    return ""
+
+
+def _private(mac: str) -> bool:
+    from .collect.identify import is_private_mac
+    return is_private_mac(mac)
+
+
 def analyse_network(facts: Dict, lan: Optional[Dict], internet: Optional[Dict], email: Optional[Dict]) -> Dict[str, Any]:
     findings: List[Dict] = []
     net = next((n for n in as_list(facts.get("net")) if isinstance(n, dict) and n.get("gateway")), None) or {}
@@ -444,12 +470,15 @@ def analyse_network(facts: Dict, lan: Optional[Dict], internet: Optional[Dict], 
                                f"Network · {w['ssid']}", key=w["ssid"]))
         wifi.append({**w, "security": text, "tone": tone, "status": sev})
 
-    # Router
+    # Router (or a phone sharing its internet)
     router = next((d for d in devices if d.get("router")), None)
+    shared = hotspot(router, lan.get("range") or "", next((w["ssid"] for w in wifi), ""))
     router_ports = router.get("ports", []) if router else []
     upnp = lan.get("upnp")
     maps = lan.get("port_maps") or []
     rows = [{"label": "Address", "value": gateway or "Not found", "tone": "link" if gateway else "muted"}]
+    if router:
+        rows.append({"label": "Connection", "value": shared or "Router", "tone": ""})
     if upnp is not None:
         rows.append({"label": "UPnP (auto port opening)", "value": "On" if upnp else "Off", "tone": "warn" if upnp else "good"})
         if upnp:
@@ -460,8 +489,9 @@ def analyse_network(facts: Dict, lan: Optional[Dict], internet: Optional[Dict], 
         rows.append({"label": "Admin page", "value": admin_page, "tone": "good" if 443 in router_ports else "warn" if 80 in router_ports else ""})
         rows.append({"label": "Telnet login", "value": "Open" if 23 in router_ports else "Closed",
                      "tone": "bad" if 23 in router_ports else "good"})
-    rows.append({"label": "Admin password", "value": "Check by hand", "tone": "muted"})
-    rows.append({"label": "Firmware", "value": "Check by hand", "tone": "muted"})
+    if not shared:
+        rows.append({"label": "Admin password", "value": "Check by hand", "tone": "muted"})
+        rows.append({"label": "Firmware", "value": "Check by hand", "tone": "muted"})
 
     # Devices on the LAN
     for d in devices:
@@ -549,7 +579,7 @@ def analyse_network(facts: Dict, lan: Optional[Dict], internet: Optional[Dict], 
                 findings.append(_f("no_dkim", "low", "No DKIM signing found for your email domain", f"Network · {dom}", key=dom))
 
     return {
-        "range": lan.get("range") or "", "gateway": gateway or "", "ip": net.get("ipv4") or "",
+        "hotspot": shared, "range": lan.get("range") or "", "gateway": gateway or "", "ip": net.get("ipv4") or "",
         "public_ip": internet.get("public_ip") or "", "network_name": net.get("network_name") or "",
         "profile": net.get("profile") or "", "dns": as_list(net.get("dns")),
         "router_rows": rows, "wifi": wifi, "open_from_internet": open_from_internet,
@@ -600,7 +630,7 @@ def _service_row(port: int, info: Dict) -> Dict[str, Any]:
     return {"port": port, "what": _port_name(port), "detail": "; ".join(bits), "tone": tone}
 
 
-def lan_devices(lan: Optional[Dict]) -> List[Dict[str, Any]]:
+def lan_devices(lan: Optional[Dict], shared: str = "") -> List[Dict[str, Any]]:
     from .collect.identify import service_names, system_from_ttl
     out = []
     for d in (lan or {}).get("devices") or []:
@@ -612,7 +642,8 @@ def lan_devices(lan: Optional[Dict]) -> List[Dict[str, Any]]:
         nb, md, up = d.get("netbios") or {}, d.get("mdns") or {}, d.get("upnp") or {}
         services = [_service_row(p, (d.get("services") or {}).get(str(p)) or {}) for p in ports]
         vendor = d.get("vendor") or up.get("maker") or ""
-        name = d.get("name") or up.get("name") or ("Router" if d.get("router") else f"{vendor} device" if vendor else d.get("kind"))
+        kind = shared if d.get("router") and shared else d.get("kind")
+        name = d.get("name") or up.get("name") or (kind if d.get("router") else f"{vendor} device" if vendor else kind)
         ping = d.get("ping") or {}
         system = system_from_ttl(ping.get("ttl"))
         net = [
@@ -644,7 +675,7 @@ def lan_devices(lan: Optional[Dict]) -> List[Dict[str, Any]]:
         names = [f"{p} ({_port_name(p)})" for p in ports]
         out.append({
             "id": d["ip"], "name": name,
-            "kind": d.get("kind"), "this_pc": False, "ip": d["ip"], "mac": d.get("mac", ""), "vendor": vendor,
+            "kind": kind, "this_pc": False, "ip": d["ip"], "mac": d.get("mac", ""), "vendor": vendor,
             "private_mac": bool(d.get("private_mac")), "os": "Not checked", "os_note": "Run the app on it" if d.get("kind") in ("Windows PC",) else "Seen on network",
             "os_tone": "muted", "av": "Not checked", "av_tone": "muted", "enc": "Not checked", "enc_tone": "muted",
             "fw": "Not checked", "fw_tone": "muted", "status": sev, "deep": False,

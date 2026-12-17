@@ -152,3 +152,11 @@ def test_network_device_details():
     router = devs["192.168.20.1"]
     assert any(s["port"] == 23 and s["tone"] == "bad" for s in router["services"])
     assert any("sign-in page that isn't encrypted" in s["detail"] for s in router["services"])
+
+
+def test_hotspot_told_apart_from_router():
+    iphone = {"router": True, "ports": [21, 53, 49152, 62078], "mac": "4E:79:75:7E:B5:64", "private_mac": True}
+    assert rules.hotspot(iphone, "172.20.10.0/28") == "iPhone hotspot"
+    assert rules.hotspot({"router": True, "ports": [53], "vendor": "Samsung Electronics"}, "10.66.1.0/24") == "Android phone hotspot"
+    assert rules.hotspot({"router": True, "ports": [53], "mac": "4E:00:00:00:00:01"}, "192.168.5.0/24") == "Phone hotspot"
+    assert rules.hotspot({"router": True, "ports": [80, 443], "mac": "F0:9F:C2:11:22:01"}, "192.168.20.0/24") == ""

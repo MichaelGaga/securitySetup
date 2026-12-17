@@ -73,7 +73,7 @@ def build(store: Store) -> Dict[str, Any]:
 
     devices = [main["pc"]["device"]] + [o["pc"]["device"] for o in others]
     seen = _seen_history(scans)
-    for d in rules.lan_devices(newest.get("lan")):
+    for d in rules.lan_devices(newest.get("lan"), main["net"].get("hotspot") or ""):
         first, count = seen.get(_lan_key(d), ("", 0))
         if first:
             d["net"].append({"label": "First seen", "value": nice_date(first), "tone": ""})
