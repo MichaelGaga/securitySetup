@@ -475,7 +475,7 @@ def analyse_network(facts: Dict, lan: Optional[Dict], internet: Optional[Dict], 
                 findings.append(_f("vnc_open", "medium", f"Screen sharing (VNC) open on {label}", where + " · port 5900", key=d["ip"]))
             if 21 in d.get("ports", []):
                 findings.append(_f("ftp_open", "low", f"FTP file transfer open on {label}", where + " · port 21", key=d["ip"]))
-    unknown = [d for d in devices if d.get("kind") == "Unknown device"]
+    unknown = [d for d in devices if d.get("kind") == "Unknown device" and not d.get("name") and not d.get("vendor")]
     if len(unknown) >= 1:
         findings.append(_f("unknown_devices", "low",
                            f"{len(unknown)} device{'s' if len(unknown) != 1 else ''} on the network couldn't be identified",
@@ -564,21 +564,92 @@ def _port_name(p: int) -> str:
                             4500: "VPN (IPsec)", 51820: "WireGuard VPN", 7547: "ISP router management"}.get(p, "Service")
 
 
+def _cert_date(text: str) -> Optional[datetime]:
+    try:
+        return datetime.strptime(" ".join(text.split()), "%b %d %H:%M:%S %Y %Z")
+    except (ValueError, TypeError):
+        return None
+
+
+def _service_row(port: int, info: Dict) -> Dict[str, Any]:
+    """One open port on a device, with what it said about itself, in plain words."""
+    bits, tone = [], ""
+    if info.get("title"):
+        bits.append(f'Page title "{info["title"]}"')
+    if info.get("server"):
+        bits.append(f"runs {info['server']}")
+    if info.get("login"):
+        secure = port in (443, 8443, 5001)
+        bits.append("has a sign-in page" + ("" if secure else " that isn't encrypted"))
+        tone = tone or ("" if secure else "warn")
+    if info.get("greeting"):
+        bits.append(f'says "{info["greeting"]}"')
+    if info.get("cert_name") or info.get("cert_by"):
+        end = _cert_date(info.get("cert_until", ""))
+        until = nice_date(end) if end else ""
+        expired = bool(end) and end.date() < date.today()
+        bits.append(("Self-signed certificate" if info.get("self_signed") else f"Certificate from {info.get('cert_by') or 'unknown'}")
+                    + (f" for {info['cert_name']}" if info.get("cert_name") else "")
+                    + (f", {'expired' if expired else 'valid until'} {until}" if until else ""))
+        if expired:
+            tone = "warn"
+    if port == 23:
+        tone = "bad"
+    elif port in (21, 5900) and not tone:
+        tone = "warn"
+    return {"port": port, "what": _port_name(port), "detail": "; ".join(bits), "tone": tone}
+
+
 def lan_devices(lan: Optional[Dict]) -> List[Dict[str, Any]]:
+    from .collect.identify import service_names, system_from_ttl
     out = []
     for d in (lan or {}).get("devices") or []:
         if d.get("this_pc"):
             continue
-        sev = "high" if 23 in d.get("ports", []) else "medium" if 5900 in d.get("ports", []) else (
-            "low" if d.get("kind") == "Unknown device" else "info")
-        names = [f"{p} ({_port_name(p)})" for p in d.get("ports", [])]
+        ports = d.get("ports", [])
+        sev = "high" if 23 in ports else "medium" if 5900 in ports else (
+            "low" if d.get("kind") == "Unknown device" and not d.get("vendor") and not d.get("name") else "info")
+        nb, md, up = d.get("netbios") or {}, d.get("mdns") or {}, d.get("upnp") or {}
+        services = [_service_row(p, (d.get("services") or {}).get(str(p)) or {}) for p in ports]
+        vendor = d.get("vendor") or up.get("maker") or ""
+        name = d.get("name") or up.get("name") or ("Router" if d.get("router") else f"{vendor} device" if vendor else d.get("kind"))
+        ping = d.get("ping") or {}
+        system = system_from_ttl(ping.get("ttl"))
+        net = [
+            {"label": "Maker", "value": vendor or ("Hidden (private address)" if d.get("private_mac") else "Unknown"),
+             "tone": "" if vendor else "muted"},
+            {"label": "Model", "value": " ".join(x for x in (up.get("model"), up.get("model_number")) if x)
+                or md.get("model_code") or "Not shared", "tone": "" if up.get("model") or md.get("model_code") else "muted"},
+            {"label": "Bonjour name", "value": md.get("name") or "Not shared", "tone": "" if md.get("name") else "muted"},
+            {"label": "Windows name", "value": nb.get("name") or "Not shared", "tone": "" if nb.get("name") else "muted"},
+            {"label": "DNS name", "value": d.get("rdns") or "None", "tone": "" if d.get("rdns") else "muted"},
+        ]
+        if nb.get("workgroup"):
+            net.append({"label": "Workgroup or domain", "value": nb["workgroup"], "tone": ""})
+        if up.get("name") and up.get("name") != name:
+            net.append({"label": "Calls itself", "value": up["name"], "tone": ""})
+        if up.get("description") or up.get("device_type"):
+            net.append({"label": "Describes itself as", "value": up.get("description") or up.get("device_type"), "tone": ""})
+        if up.get("server"):
+            net.append({"label": "UPnP software", "value": up["server"], "tone": ""})
+        if system:
+            net.append({"label": "Likely system", "value": system, "tone": ""})
+        if ping:
+            net.append({"label": "Reply time", "value": "under 1 ms" if ping.get("ms", 0) < 1 else f"{ping['ms']:.0f} ms", "tone": ""})
+        else:
+            net.append({"label": "Answers pings", "value": "No (found from the address table)", "tone": "muted"})
+        if d.get("private_mac"):
+            net.append({"label": "Private address", "value": "Yes, it hides its real hardware address", "tone": ""})
+        announces = service_names(md.get("services") or [])
+        names = [f"{p} ({_port_name(p)})" for p in ports]
         out.append({
-            "id": d["ip"], "name": d.get("name") or ("Router" if d.get("router") else d.get("kind")),
-            "kind": d.get("kind"), "this_pc": False, "ip": d["ip"], "mac": d.get("mac", ""),
-            "os": "Not checked", "os_note": "Run the app on it" if d.get("kind") in ("Windows PC",) else "Seen on network",
+            "id": d["ip"], "name": name,
+            "kind": d.get("kind"), "this_pc": False, "ip": d["ip"], "mac": d.get("mac", ""), "vendor": vendor,
+            "private_mac": bool(d.get("private_mac")), "os": "Not checked", "os_note": "Run the app on it" if d.get("kind") in ("Windows PC",) else "Seen on network",
             "os_tone": "muted", "av": "Not checked", "av_tone": "muted", "enc": "Not checked", "enc_tone": "muted",
             "fw": "Not checked", "fw_tone": "muted", "status": sev, "deep": False,
             "checks": [{"label": "Answers on", "value": ", ".join(names) if names else "No common ports", "tone": "warn" if sev in ("high", "medium") else ""}],
+            "net": net, "services": services, "announces": announces, "router": bool(d.get("router")),
             "used_by": "", "model": "", "last_seen": "Online now", "listening": [],
         })
     return out

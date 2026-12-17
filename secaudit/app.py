@@ -65,6 +65,10 @@ def selftest() -> int:
         lines.append(f"Facts read: {len([k for k in facts if facts.get(k)])} · empty: {', '.join(missing) or 'none'}")
         lines.append(f"Network {m['network'].get('range')} · {len(m['devices'])} devices · public address {'found' if m['network'].get('public_ip') else 'not found'}"
                      f" · {len(m['network']['open_from_internet'])} open from internet")
+        for d in m["devices"][:12]:
+            told = [r for r in d.get("net") or [] if r.get("tone") != "muted"]
+            lines.append(f"  {d['name']} · {d['kind']} · {d.get('ip')} · maker {d.get('vendor') or 'unknown'} · "
+                         f"{len(d.get('services') or [])} services · " + "; ".join(f"{r['label']}: {r['value']}" for r in told[:6]))
         lines.append("Listening ports: " + ", ".join(str(x.get("port")) for x in (facts.get("listening") or [])[:20]))
         lines.append("Wi-Fi/net: " + json.dumps(facts.get("net"))[:400])
         lines.append("Email records: " + "; ".join(f"{r['label']}: {r['value']}" for r in m["network"].get("dns_rows", [])))

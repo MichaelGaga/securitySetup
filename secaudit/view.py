@@ -34,6 +34,23 @@ def _dedupe(findings: List[Dict]) -> List[Dict]:
     return out
 
 
+def _lan_key(d: Dict) -> str:
+    mac = d.get("mac") or ""
+    return mac.upper() if mac and not d.get("private_mac") else d.get("ip", "")
+
+
+def _seen_history(scans: List[Dict]) -> Dict[str, tuple]:
+    """For each device on the network: when it was first seen and in how many scans."""
+    seen: Dict[str, tuple] = {}
+    for s in reversed(scans):  # oldest first
+        for d in (s.get("lan") or {}).get("devices") or []:
+            k = _lan_key(d)
+            if k:
+                first, n = seen.get(k, (s.get("scanned_at") or "", 0))
+                seen[k] = (first, n + 1)
+    return seen
+
+
 def build(store: Store) -> Dict[str, Any]:
     client = store.client()
     scans = store.scans()
@@ -55,10 +72,15 @@ def build(store: Store) -> Dict[str, Any]:
     others = [analyse_scan(s) for k, s in latest_per_pc.items() if s is not newest]
 
     devices = [main["pc"]["device"]] + [o["pc"]["device"] for o in others]
-    deep_ips = {d["ip"] for d in devices if d.get("ip")}
-    deep_names = {d["name"].lower() for d in devices}
+    seen = _seen_history(scans)
     for d in rules.lan_devices(newest.get("lan")):
-        if d["ip"] in deep_ips or (d["name"] or "").lower() in deep_names:
+        first, count = seen.get(_lan_key(d), ("", 0))
+        if first:
+            d["net"].append({"label": "First seen", "value": nice_date(first), "tone": ""})
+            d["net"].append({"label": "Seen in", "value": f"{count} of {len(scans)} scan{'s' if len(scans) != 1 else ''}", "tone": ""})
+        deep = next((x for x in devices if (d["ip"] and x.get("ip") == d["ip"]) or (d["name"] or "").lower() == x["name"].lower()), None)
+        if deep:  # a PC scanned in full: keep its full checks and add what the network says about it
+            deep.update(net=d["net"], services=d["services"], announces=d["announces"], vendor=d["vendor"])
             continue
         devices.append(d)
 

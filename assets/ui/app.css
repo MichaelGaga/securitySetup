@@ -105,7 +105,7 @@ main{flex:1;min-width:0;overflow:auto;padding:30px 40px 40px}
 /* tables */
 .split{display:flex;gap:24px;align-items:flex-start}
 .split>.list{flex:1;min-width:0}
-.detail{flex:0 0 470px;border:1px solid var(--line);border-top:4px solid var(--blue);background:var(--panel);padding:26px 30px;display:flex;flex-direction:column;gap:18px;animation:slideA .3s ease both;position:sticky;top:0}
+.detail{flex:0 0 470px;max-height:calc(100vh - 60px);overflow-y:auto;box-sizing:border-box;border:1px solid var(--line);border-top:4px solid var(--blue);background:var(--panel);padding:26px 30px;display:flex;flex-direction:column;gap:18px;animation:slideA .3s ease both;position:sticky;top:0}
 .detail .x{all:unset;cursor:pointer;color:var(--blue);font-size:22px;line-height:1;align-self:flex-end;margin-bottom:-30px}
 .detail h3{margin:6px 0 0;font-size:26px;color:var(--ink);overflow-wrap:anywhere}
 .kv{display:grid;grid-template-columns:1fr 1fr;gap:14px 20px}
@@ -123,11 +123,20 @@ table.t{width:100%;border-collapse:collapse;border:1px solid var(--line);backgro
 .t tr.sel td{background:#eef3fe}
 .t tr.sel td:first-child{box-shadow:inset 4px 0 0 var(--blue)}
 .t .nm{font-weight:600;color:var(--ink)}.t .sub{color:var(--muted);font-size:14px;margin-top:4px}
+.svc .s{padding:12px 0;border-bottom:1px solid var(--line);font-size:15px}.svc .s:first-child{border-top:1px solid var(--line)}
+.svc .sub{color:var(--muted);font-size:14px;margin-top:4px;line-height:1.45;overflow-wrap:anywhere}
+.pills{display:flex;flex-wrap:wrap;gap:8px}.pills span{border:1px solid var(--line);background:#fff;padding:6px 10px;font-size:14px}
 .empty{padding:40px;text-align:center;color:var(--muted);border:1px dashed var(--line)}
 
 /* network */
 .tiles{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));border:1px solid var(--line)}
 .tile{padding:22px 26px;border-right:1px solid var(--line);animation:rise .4s ease both}
+.tile.click{all:unset;box-sizing:border-box;padding:22px 26px;border-right:1px solid var(--line);animation:rise .4s ease both;cursor:pointer;transition:background .18s,box-shadow .25s;display:block}
+.tile.click:hover{background:#f6f9ff}
+.tile.click.on{background:#eef3fe;box-shadow:inset 0 -3px 0 var(--blue)}
+.tile .label{display:flex;justify-content:space-between;gap:8px}
+.tile .go{color:var(--blue);opacity:0;transform:translateX(-6px);transition:opacity .2s,transform .2s;text-transform:none}
+.tile.click:hover .go,.tile.click.on .go{opacity:1;transform:none}
 .tile:last-child{border-right:0}
 .tile .big{font-size:32px;margin:12px 0 8px}
 .tile .note{color:var(--muted);font-size:14px}

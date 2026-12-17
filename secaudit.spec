@@ -1,5 +1,5 @@
 # PyInstaller recipe for the exe. Run "Build EXE.bat" rather than this directly.
-datas = [("assets/icon.png", "assets"), ("assets/icon.ico", "assets"), ("assets/fonts", "assets/fonts"), ("assets/ui", "assets/ui")]
+datas = [("assets/icon.png", "assets"), ("assets/icon.ico", "assets"), ("assets/oui.json.gz", "assets"), ("assets/fonts", "assets/fonts"), ("assets/ui", "assets/ui")]
 
 a = Analysis(
     ["run.py"],

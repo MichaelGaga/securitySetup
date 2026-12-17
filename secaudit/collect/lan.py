@@ -1,9 +1,11 @@
-"""Finds the devices on the network this PC is connected to, and which common
-services they answer on.
+"""Finds the devices on the network this PC is connected to, what they are, and which
+common services they answer on.
 
 How: ping every address in the local range, read the PC's address table (ARP) for
-hardware addresses, look up names, and knock on a short list of ports. A knock just
-opens and closes a connection: nothing logs in or sends data.
+hardware addresses, look up names, and knock on a list of ports. A knock just opens
+and closes a connection. Then each device is asked the everyday questions devices ask
+each other (its name, its maker, its services, its home page): see identify.py.
+Nothing logs in or changes anything.
 """
 
 import ipaddress
@@ -15,14 +17,18 @@ from concurrent.futures import ThreadPoolExecutor
 from typing import Callable, Dict, List, Optional
 
 from ..ps import IS_WINDOWS, as_list, run_cmd, run_ps
+from . import identify
 
 # Ports worth knowing about on a small-office network, and what each one is.
 PORTS = {
-    21: "FTP file transfer", 22: "SSH remote login", 23: "Telnet remote login", 80: "Web page",
-    139: "Windows file sharing (old)", 443: "Secure web page", 445: "Windows file sharing",
-    515: "Printer", 548: "Mac file sharing", 554: "Camera video stream", 631: "Printer",
-    1900: "UPnP", 3389: "Remote desktop", 5900: "VNC screen sharing", 8080: "Web page (alt)",
-    9100: "Printer", 62078: "iPhone or iPad sync",
+    21: "FTP file transfer", 22: "SSH remote login", 23: "Telnet remote login", 25: "Email server",
+    53: "Name lookups (DNS)", 80: "Web page", 110: "Email (POP3)", 135: "Windows remote services",
+    139: "Windows file sharing (old)", 143: "Email (IMAP)", 443: "Secure web page", 445: "Windows file sharing",
+    515: "Printer", 548: "Mac file sharing", 554: "Camera video stream", 631: "Printer", 1883: "Smart home messages (MQTT)",
+    1900: "UPnP", 3389: "Remote desktop", 5000: "Web page (alt)", 5001: "Secure web page (alt)",
+    5357: "Windows device discovery", 5900: "VNC screen sharing", 7000: "AirPlay", 8000: "Web page (alt)",
+    8008: "Chromecast", 8009: "Chromecast", 8080: "Web page (alt)", 8443: "Secure web page (alt)",
+    8888: "Web page (alt)", 9100: "Printer", 32400: "Plex media server", 49152: "UPnP device", 62078: "iPhone or iPad sync",
 }
 MAX_HOSTS = 1024
 
@@ -37,12 +43,17 @@ def network_range(ip: str, prefix: int) -> Optional[ipaddress.IPv4Network]:
     return net
 
 
-def ping(ip: str) -> bool:
+def ping(ip: str) -> Optional[Dict[str, float]]:
+    """None if no answer, else the answer's TTL (hints at the system) and reply time in ms."""
     if IS_WINDOWS:
         out = run_cmd(["ping", "-n", "1", "-w", "500", ip], timeout=4)
-        return "TTL=" in out.upper()
-    out = run_cmd(["ping", "-c", "1", "-W", "1", ip], timeout=4)
-    return "ttl=" in out.lower()
+    else:
+        out = run_cmd(["ping", "-c", "1", "-W", "1", ip], timeout=4)
+    ttl = re.search(r"(?i)ttl=(\d+)", out)
+    if not ttl:
+        return None
+    ms = re.search(r"(?i)time[=<]\s*([\d.]+)", out)
+    return {"ttl": int(ttl.group(1)), "ms": float(ms.group(1)) if ms else 0.0}
 
 
 def knock(ip: str, port: int, timeout: float = 0.6) -> bool:
@@ -82,25 +93,43 @@ def neighbours() -> Dict[str, str]:
     return found
 
 
-def guess_kind(ports: List[int], name: str, is_router: bool) -> str:
-    n = name.lower()
-    if is_router:
+def guess_kind(ports: List[int], name: str, is_router: bool, clues: str = "", private_mac: bool = False) -> str:
+    """Best guess at what a device is, from its name, maker, services and open ports."""
+    n = f"{name} {clues}".lower()
+    has = lambda *words: any(re.search(rf"\b{re.escape(w)}\b", n) if len(w) <= 3 else w in n for w in words)  # noqa: E731
+    if is_router or has("internetgatewaydevice"):
         return "Router"
-    if 62078 in ports or "iphone" in n or "ipad" in n:
+    if has("nintendo", "playstation", "xbox", "sony interactive"):
+        return "Games console"
+    if 62078 in ports or has("iphone", "ipad", "android", "galaxy", "pixel", "phone", "oneplus", "xiaomi", "oppo"):
         return "Phone or tablet"
-    if any(k in n for k in ("android", "galaxy", "pixel", "phone")):
-        return "Phone or tablet"
-    if 9100 in ports or 631 in ports or 515 in ports or any(k in n for k in ("printer", "epson", "brother", "hp", "canon")):
+    if 9100 in ports or 631 in ports or 515 in ports or has("printer", "epson", "brother", "canon", "laserjet",
+                                                             "officejet", "kyocera", "ricoh", "lexmark", "xerox", "_ipp"):
         return "Printer"
-    if 554 in ports or any(k in n for k in ("cam", "nvr", "dvr", "hikvision", "dahua")):
+    if 554 in ports or has("camera", "cam ", "nvr", "dvr", "hikvision", "dahua", "reolink", "axis comm", "ezviz", "wyze", "arlo", "ring "):
         return "Camera"
-    if 548 in ports or "mac" in n:
+    if has("synology", "qnap", "nas", "western digital", "_adisk", "netgear readynas", "drobo") or 32400 in ports:
+        return "Network storage"
+    if has("sonos", "speaker", "_raop", "_spotify", "bose", "echo", "homepod", "google home", "nest audio", "nest mini"):
+        return "Speaker"
+    if has("tv", "chromecast", "_googlecast", "roku", "fire tv", "_amzn", "apple tv", "mediarenderer", "bravia",
+           "webos", "tizen", "hisense", "tcl", "shield") or 8008 in ports or 8009 in ports:
+        return "TV or media player"
+    if has("ubiquiti", "unifi", "access point", "switch", "mikrotik", "aruba", "ruckus", "meraki", "extender", "mesh",
+           "eero", "deco", "orbi", "velop"):
+        return "Network equipment"
+    if 548 in ports or has("macbook", "imac", "mac mini", "mac-", "_afpovertcp", "_companion-link"):
         return "Mac"
-    if 3389 in ports or 445 in ports or 139 in ports:
+    if 3389 in ports or 445 in ports or 139 in ports or 135 in ports or 5357 in ports or has("desktop-", "laptop-", "_smb"):
         return "Windows PC"
-    if any(k in n for k in ("tv", "chromecast", "roku", "sonos", "echo", "nest", "hue")):
+    if has("raspberry"):
+        return "Small computer (Raspberry Pi)"
+    if has("hue", "tuya", "shelly", "espressif", "tp-link", "kasa", "lifx", "nanoleaf", "nest", "ecobee", "smart",
+           "_hap", "_homekit", "_matter", "_hue", "amazon", "google") or 1883 in ports:
         return "Smart device"
-    if 22 in ports or 80 in ports or 443 in ports:
+    if private_mac:
+        return "Phone, tablet or laptop"
+    if 22 in ports or 80 in ports or 443 in ports or 8080 in ports:
         return "Smart device"
     return "Unknown device"
 
@@ -130,10 +159,10 @@ def upnp_gateway(timeout: float = 2.5) -> Optional[Dict[str, str]]:
 
 def upnp_port_maps(location: str, limit: int = 40) -> List[Dict[str, str]]:
     """Reads the router's list of ports it has opened to the internet (read-only UPnP query)."""
-    import requests
     from urllib.parse import urljoin
+    session = identify.lan_session()
     try:
-        desc = requests.get(location, timeout=4).text
+        desc = session.get(location, timeout=4).text
     except Exception:  # noqa: BLE001
         return []
     m = re.search(r"<serviceType>(urn:schemas-upnp-org:service:WAN(?:IP|PPP)Connection:\d)</serviceType>.*?<controlURL>([^<]+)</controlURL>", desc, re.S)
@@ -147,7 +176,7 @@ def upnp_port_maps(location: str, limit: int = 40) -> List[Dict[str, str]]:
                 f'<u:GetGenericPortMappingEntry xmlns:u="{service}"><NewPortMappingIndex>{i}</NewPortMappingIndex>'
                 f'</u:GetGenericPortMappingEntry></s:Body></s:Envelope>')
         try:
-            r = requests.post(control, data=body, timeout=3, headers={
+            r = session.post(control, data=body, timeout=3, headers={
                 "Content-Type": 'text/xml; charset="utf-8"', "SOAPAction": f'"{service}#GetGenericPortMappingEntry"'})
         except Exception:  # noqa: BLE001
             break
@@ -167,13 +196,14 @@ def scan(ip: str, prefix: int, gateway: Optional[str], my_mac: str = "",
         return {"devices": [], "range": ""}
     hosts = [str(h) for h in net.hosts()]
     progress(f"Looking for devices on {net}", 0.0)
-    alive = set()
+    pings: Dict[str, Dict[str, float]] = {}
     with ThreadPoolExecutor(max_workers=64) as pool:
-        for n, (h, ok) in enumerate(zip(hosts, pool.map(ping, hosts))):
-            if ok:
-                alive.add(h)
+        for n, (h, answer) in enumerate(zip(hosts, pool.map(ping, hosts))):
+            if answer:
+                pings[h] = answer
             if n % 16 == 0:
-                progress(f"Looking for devices on {net}", n / max(1, len(hosts)) * 0.6)
+                progress(f"Looking for devices on {net}", n / max(1, len(hosts)) * 0.45)
+    alive = set(pings)
     macs = neighbours()
     # Some networks (cloud and some mesh systems) answer for every address with one shared
     # hardware address. Those entries aren't real devices unless they also answered a ping.
@@ -186,17 +216,46 @@ def scan(ip: str, prefix: int, gateway: Optional[str], my_mac: str = "",
     if gateway:
         alive.add(gateway)
     found = sorted(alive, key=lambda a: tuple(int(x) for x in a.split(".")))
-    progress(f"Checking {len(found)} devices", 0.6)
+
+    progress(f"Asking {len(found)} devices what they are", 0.45)
+    ssdp = identify.ssdp_all()
+    pairs = [(h, p) for h in found if h != ip for p in PORTS]
+    open_ports: Dict[str, List[int]] = {h: [] for h in found}
+    with ThreadPoolExecutor(max_workers=128) as pool:
+        for (h, p), ok in zip(pairs, pool.map(lambda hp: knock(*hp), pairs)):
+            if ok:
+                open_ports[h].append(p)
+    progress(f"Asking {len(found)} devices what they are", 0.6)
 
     def look(h):
-        open_ports = [p for p in PORTS if knock(h, p)]
-        return h, open_ports, name_of(h)
+        info = {"rdns": name_of(h)}
+        if h == ip:
+            return h, info
+        info["netbios"] = identify.netbios(h)
+        info["mdns"] = identify.mdns(h)
+        if h in ssdp:
+            info["upnp"] = {"server": ssdp[h].get("server", "")}
+            if ssdp[h].get("location"):
+                info["upnp"].update(identify.upnp_description(ssdp[h]["location"]))
+        info["services"] = {str(p): d for p in open_ports[h] for d in [identify.service_detail(h, p)] if d}
+        return h, info
 
     devices = []
     with ThreadPoolExecutor(max_workers=24) as pool:
-        for n, (h, open_ports, name) in enumerate(pool.map(look, found)):
-            devices.append({"ip": h, "mac": my_mac if h == ip else macs.get(h, ""), "name": name,
-                            "ports": open_ports, "this_pc": h == ip, "router": h == gateway,
-                            "kind": "This PC" if h == ip else guess_kind(open_ports, name, h == gateway)})
-            progress(f"Checking {len(found)} devices", 0.6 + 0.35 * (n + 1) / max(1, len(found)))
+        for n, (h, info) in enumerate(pool.map(look, found)):
+            mac = my_mac if h == ip else macs.get(h, "")
+            nb, md, up = info.get("netbios") or {}, info.get("mdns") or {}, info.get("upnp") or {}
+            vendor = identify.maker(mac)
+            name = md.get("name") or up.get("name") or nb.get("name") or info["rdns"]
+            clues = " ".join([vendor, up.get("maker", ""), up.get("model", ""), up.get("device_type", ""),
+                              up.get("description", ""), md.get("model_code", ""), " ".join(md.get("services") or []),
+                              " ".join(v.get("title", "") + " " + v.get("server", "") for v in info.get("services", {}).values())])
+            ports = sorted(open_ports[h])
+            devices.append({
+                "ip": h, "mac": mac, "name": name, "ports": ports, "this_pc": h == ip, "router": h == gateway,
+                "kind": "This PC" if h == ip else guess_kind(ports, name, h == gateway, clues, identify.is_private_mac(mac)),
+                "vendor": vendor, "private_mac": identify.is_private_mac(mac), "ping": pings.get(h),
+                "rdns": info["rdns"], "netbios": nb, "mdns": md, "upnp": up, "services": info.get("services", {}),
+            })
+            progress(f"Asking {len(found)} devices what they are", 0.6 + 0.35 * (n + 1) / max(1, len(found)))
     return {"devices": devices, "range": str(net)}

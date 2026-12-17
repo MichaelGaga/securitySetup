@@ -131,3 +131,24 @@ def test_reports_render(tmp_path):
         assert "Harbour Dental" in html and "<script" not in html
     assert "Antivirus is switched off" in report.render(m, "full")
     assert report.file_name(m, "summary", "17-Dec-2026_04-12-PM") == "Harbour Dental - Security summary - 17-Dec-2026_04-12-PM.pdf"
+
+
+def test_network_device_details():
+    from secaudit.collect import identify, lan
+    assert identify.maker("B8:27:EB:01:02:03").startswith("Raspberry Pi")
+    assert identify.is_private_mac("DA:A1:19:00:00:01") and identify.maker("DA:A1:19:00:00:01") == ""
+    assert lan.guess_kind([8009], "", False) == "TV or media player"
+    assert lan.guess_kind([], "", False, "Synology") == "Network storage"
+    assert lan.guess_kind([], "Nintendo Switch", False) == "Games console"
+    assert lan.guess_kind([], "", False, "", True) == "Phone, tablet or laptop"
+    scan = json.loads((DATA / "scan_win10.json").read_text())
+    devs = {d["ip"]: d for d in rules.lan_devices(scan["lan"])}
+    cam = devs["192.168.20.70"]
+    assert cam["name"] == "DS-2CD2143G2-I" and cam["vendor"]
+    assert any(r["label"] == "Model" and r["value"] == "DS-2CD2143G2-I" for r in cam["net"])
+    tv = devs["192.168.20.95"]
+    assert "Chromecast casting" in tv["announces"]
+    assert any("valid until" in s["detail"] for s in tv["services"])
+    router = devs["192.168.20.1"]
+    assert any(s["port"] == 23 and s["tone"] == "bad" for s in router["services"])
+    assert any("sign-in page that isn't encrypted" in s["detail"] for s in router["services"])

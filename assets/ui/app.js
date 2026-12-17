@@ -164,9 +164,28 @@ const DEV_TABS = [['all', 'All'], ['attention', 'Needs attention'], ['computers'
 function devFilter(d, t) {
   if (t === 'attention') return ['critical', 'high', 'medium'].includes(d.status);
   if (t === 'computers') return d.deep || ['Windows PC', 'Mac', 'Windows laptop'].includes(d.kind);
-  if (t === 'phones') return d.kind === 'Phone or tablet';
-  if (t === 'smart') return ['Smart device', 'Camera', 'Printer', 'Router', 'Unknown device'].includes(d.kind);
+  if (t === 'phones') return ['Phone or tablet', 'Phone, tablet or laptop'].includes(d.kind);
+  if (t === 'smart') return !d.deep && !['Windows PC', 'Mac', 'Windows laptop', 'Phone or tablet', 'Phone, tablet or laptop'].includes(d.kind);
   return true;
+}
+/* One device's full details: used on the Devices page and the Network page. */
+function devDetail(d) {
+  const kv = (k, v) => `<div><div class="k">${k}</div><div class="v">${esc(v)}</div></div>`;
+  const rows = list => list.map(c => `<div class="c"><span>${esc(c.label)}</span><b class="${tone(c.tone)}">${esc(c.value)}</b></div>`).join('');
+  const services = d.services || [];
+  return `<aside class="detail" key="${esc(d.id)}"><button class="x" data-close="device" aria-label="Close">×</button>
+    <div class="mono label">${esc(d.this_pc ? d.kind + ' · scanned here' : d.kind)}</div><h3>${esc(d.name)}</h3>
+    <div class="kv">${kv('IP address', d.ip || 'Unknown')}${kv('Hardware address', d.mac || 'Unknown')}
+    ${d.deep ? kv('Signed in now', d.used_by || 'Nobody') + kv('Model', d.model || 'Unknown') : kv('Maker', d.vendor || 'Unknown') + kv('Last seen', d.last_seen)}</div>
+    <div class="mono label">${d.deep ? 'Checks' : 'Risk checks'}</div>
+    <div class="checks">${rows(d.checks)}
+    ${d.deep && d.listening && d.listening.length ? `<div class="c"><span>Open to the network</span><b>${esc(d.listening.slice(0, 8).map(l => l.port).join(', '))}${d.listening.length > 8 ? '...' : ''}</b></div>` : ''}</div>
+    ${d.net && d.net.length ? `<div class="mono label">What it says about itself</div><div class="checks">${rows(d.net)}</div>` : ''}
+    ${services.length ? `<div class="mono label">Open services (${services.length})</div><div class="svc">${services.map(x => `<div class="s"><div><b>Port ${x.port}</b> <span class="${tone(x.tone)}">${esc(x.what)}</span></div>${x.detail ? `<div class="sub">${esc(x.detail)}</div>` : ''}</div>`).join('')}</div>` : ''}
+    ${d.announces && d.announces.length ? `<div class="mono label">Offers on the network</div><div class="pills">${d.announces.map(a => `<span>${esc(a)}</span>`).join('')}</div>` : ''}
+    ${!d.deep ? `<div class="muted" style="font-size:14px;line-height:1.5">Everything here came from asking the device over the network, the same way phones and printers find each other. Nothing signed in to it. ${d.kind === 'Windows PC' ? 'Run this app on it to check its updates, antivirus and encryption.' : ''}</div>` : ''}
+    ${d.findings && d.findings.length ? `<div class="mono label">What to fix</div>${d.findings.slice(0, 5).map(id => { const f = M.findings.find(x => x.id === id); return f ? `<div class="fixlink" data-finding="${esc(f.id)}"><span>${esc(f.title)}</span><span>Open</span></div>` : ''; }).join('')}` : ''}
+    <div class="actions" style="justify-content:flex-end">${d.this_pc ? scanBtn('Rescan this device') : ''}<button class="btn" data-close="device">Back to list</button></div></aside>`;
 }
 function devices() {
   if (!M.has_scan) return crumb(2) + head('Devices', 'Nothing scanned yet') + scanBox() + welcome();
@@ -179,16 +198,7 @@ function devices() {
     <td><div class="nm">${esc(x.os)}</div><div class="sub ${tone(x.os_tone)}">${esc(x.os_note)}</div></td>
     <td class="${tone(x.av_tone)}">${esc(x.av)}</td><td class="${tone(x.enc_tone)}">${esc(x.enc)}</td><td class="${tone(x.fw_tone)}">${esc(x.fw)}</td>
     <td>${chip(x.status)}</td></tr>`).join('');
-  const detail = d ? `<aside class="detail" key="${esc(d.id)}"><button class="x" data-close="device" aria-label="Close">×</button>
-    <div class="mono label">${esc(d.this_pc ? d.kind + ' · scanned here' : d.kind)}</div><h3>${esc(d.name)}</h3>
-    <div class="kv"><div><div class="k">IP address</div><div class="v">${esc(d.ip || 'Unknown')}</div></div><div><div class="k">Hardware address</div><div class="v">${esc(d.mac || 'Unknown')}</div></div>
-    ${d.deep ? `<div><div class="k">Signed in now</div><div class="v">${esc(d.used_by || 'Nobody')}</div></div><div><div class="k">Model</div><div class="v">${esc(d.model || 'Unknown')}</div></div>` : `<div><div class="k">Last seen</div><div class="v">${esc(d.last_seen)}</div></div>`}</div>
-    <div class="mono label">Checks</div>
-    <div class="checks">${d.checks.map(c => `<div class="c"><span>${esc(c.label)}</span><b class="${tone(c.tone)}">${esc(c.value)}</b></div>`).join('')}
-    ${d.deep && d.listening && d.listening.length ? `<div class="c"><span>Open to the network</span><b>${esc(d.listening.slice(0, 8).map(l => l.port).join(', '))}${d.listening.length > 8 ? '...' : ''}</b></div>` : ''}</div>
-    ${!d.deep ? `<div class="muted" style="font-size:14px;line-height:1.5">This device was seen on the network. ${d.kind === 'Windows PC' ? 'Run this app on it to check its updates, antivirus and encryption.' : 'Only the network side can be checked from here.'}</div>` : ''}
-    ${d.findings.length ? `<div class="mono label">What to fix</div>${d.findings.slice(0, 5).map(id => { const f = M.findings.find(x => x.id === id); return f ? `<div class="fixlink" data-finding="${esc(f.id)}"><span>${esc(f.title)}</span><span>Open</span></div>` : ''; }).join('')}` : ''}
-    <div class="actions" style="justify-content:flex-end">${d.this_pc ? scanBtn('Rescan this device') : ''}<button class="btn" data-close="device">Back to list</button></div></aside>` : '';
+  const detail = d ? devDetail(d) : '';
   return crumb(2) + head('Devices', `${plural(M.devices.length, 'device')} found on the network · ${att} need${att === 1 ? 's' : ''} attention · Select a device for details`,
     `<button class="btn" data-act="addpc">Add another PC</button>${scanBtn('Rescan all devices')}`) + scanBox() +
     `<div class="tabs">${tabs}</div><div class="split"><div class="list">${list.length ? `<table class="t"><thead><tr><th>Device</th><th>OS and updates</th><th>Antivirus</th><th>Disk encryption</th><th>Firewall</th><th>Status</th></tr></thead><tbody>${rows}</tbody></table>` : '<div class="empty">No devices in this group.</div>'}</div>${detail}</div>`;
@@ -202,11 +212,11 @@ function network() {
   const wifiOpen = n.wifi.filter(w => w.tone === 'bad');
   const crit = n.open_from_internet.filter(o => o.sev === 'critical').length;
   const tiles = [
-    ['Router', routerBad ? 'Needs work' : 'Looks fine', n.router_rows.filter(r => r.tone === 'bad' || r.tone === 'warn').map(r => r.label).slice(0, 2).join(', ') || 'Check password and firmware by hand'],
-    ['Wi-Fi', n.wifi.length ? plural(n.wifi.length, 'network') : 'Not on Wi-Fi', wifiOpen.length ? `${esc(wifiOpen[0].ssid)} is ${wifiOpen[0].security.toLowerCase()}` : n.wifi.length ? 'Security looks fine' : 'This PC uses a cable'],
-    ['Open to internet', plural(n.open_from_internet.length, 'port'), n.internet_checked || n.open_from_internet.length ? (crit ? `${crit} critical` : 'None critical') : 'Couldn\'t check'],
-    ['Connected now', plural(n.devices_found, 'device'), n.unknown ? `${plural(n.unknown, 'unknown device')}` : 'All identified'],
-  ].map((t, i) => `<div class="tile" style="animation-delay:${i * 60}ms"><div class="mono label">${t[0]}</div><div class="big">${t[1]}</div><div class="note">${t[2]}</div></div>`).join('');
+    ['Router', routerBad ? 'Needs work' : 'Looks fine', n.router_rows.filter(r => r.tone === 'bad' || r.tone === 'warn').map(r => r.label).slice(0, 2).join(', ') || 'Check password and firmware by hand', 'router'],
+    ['Wi-Fi', n.wifi.length ? plural(n.wifi.length, 'network') : 'Not on Wi-Fi', wifiOpen.length ? `${esc(wifiOpen[0].ssid)} is ${wifiOpen[0].security.toLowerCase()}` : n.wifi.length ? 'Security looks fine' : 'This PC uses a cable', 'router'],
+    ['Open to internet', plural(n.open_from_internet.length, 'port'), n.internet_checked || n.open_from_internet.length ? (crit ? `${crit} critical` : 'None critical') : 'Couldn\'t check', 'ports'],
+    ['Connected now', plural(n.devices_found, 'device'), n.unknown ? `${plural(n.unknown, 'unknown device')}` : 'All identified', 'devices'],
+  ].map((t, i) => `<button class="tile click ${tab.network === t[3] ? 'on' : ''}" data-tab="network:${t[3]}" style="animation-delay:${i * 60}ms"><div class="mono label">${t[0]}<span class="go">View ›</span></div><div class="big">${t[1]}</div><div class="note">${t[2]}</div></button>`).join('');
   const tabs = [['router', 'Router and Wi-Fi'], ['ports', 'Open ports'], ['devices', 'Connected devices'], ['dns', 'DNS and email']]
     .map(([k, l]) => `<button class="tab ${tab.network === k ? 'on' : ''}" data-tab="network:${k}">${l}</button>`).join('');
   let body = '';
@@ -230,9 +240,10 @@ function network() {
       <div class="hint">Programs on this PC that accept connections from other devices. The firewall decides who can actually reach them.</div></section></div>`;
   } else if (tab.network === 'devices') {
     const lan = M.devices;
-    body = `<table class="t"><thead><tr><th>Device</th><th>Type</th><th>Address</th><th>Hardware address</th><th>Answers on</th><th>Status</th></tr></thead><tbody>
-      ${lan.map((d, i) => `<tr class="r" data-device="${esc(d.id)}" data-goto="devices" style="animation-delay:${i * 30}ms"><td class="nm">${esc(d.name)}</td><td>${esc(d.this_pc ? 'This PC' : d.kind)}</td><td>${esc(d.ip)}</td><td class="t-muted">${esc(d.mac)}</td><td>${esc(d.deep ? (d.listening || []).slice(0, 5).map(l => l.port).join(', ') : (d.checks[0] || {}).value)}</td><td>${chip(d.status)}</td></tr>`).join('')}</tbody></table>
-      <div class="hint">Found by checking every address on ${esc(n.range || 'the network')}. Some phones hide from this while asleep, so the count can change between scans.</div>`;
+    const d = lan.find(x => x.id === sel.device);
+    body = `<div class="split"><div class="list"><table class="t"><thead><tr><th>Device</th><th>Type</th><th>Maker</th><th>Address</th><th>Answers on</th><th>Status</th></tr></thead><tbody>
+      ${lan.map((x, i) => `<tr class="r ${x.id === sel.device ? 'sel' : ''}" data-device="${esc(x.id)}" style="animation-delay:${i * 30}ms"><td class="nm">${esc(x.name)}</td><td>${esc(x.this_pc ? 'This PC' : x.kind)}</td><td>${esc(x.vendor || '')}</td><td>${esc(x.ip)}<div class="sub">${esc(x.mac)}</div></td><td>${esc(x.deep ? (x.listening || []).slice(0, 5).map(l => l.port).join(', ') : ((x.services || []).map(s => s.port).slice(0, 6).join(', ') + ((x.services || []).length > 6 ? '...' : '') || 'None'))}</td><td>${chip(x.status)}</td></tr>`).join('')}</tbody></table>
+      <div class="hint">Found by checking every address on ${esc(n.range || 'the network')}. Select a device to see everything it shares over the network. Some phones hide while asleep, so the count can change between scans.</div></div>${d ? devDetail(d) : ''}</div>`;
   } else {
     const e = n.email;
     body = `<div class="row" style="align-items:flex-start"><section class="card rise" style="flex:1 1 480px"><div class="card-head"><h2 class="serif">Email domain</h2><span class="mono label">${esc((e && e.domain) || 'Not set')}</span></div>
