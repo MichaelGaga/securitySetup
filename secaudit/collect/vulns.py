@@ -176,21 +176,32 @@ class _Cache:
 
 
 def _ask(cpe: str, session=None) -> Optional[Dict]:
+    """Every NIST entry for the product, all versions. The app then keeps the ones that cover
+    the device's version, because NIST's own version matching misses entries listed as ranges."""
     import requests
     s = session or requests
-    for attempt in range(3):
-        try:
-            full = ":".join((cpe.split(":") + ["*"] * 13)[:13])  # NIST only checks version ranges on a full code
-            r = s.get(NVD, params={"virtualMatchString": full, "resultsPerPage": 2000}, timeout=40,
-                      headers={"User-Agent": "SecurityAudit/1.0"})
-        except requests.RequestException:
-            r = None
-        if r is not None and r.status_code == 200:
-            return r.json()
-        if r is not None and r.status_code == 404:
-            return {}
-        time.sleep(GAP * (attempt + 1))  # busy or limited: wait and try again
-    return None
+    every = ":".join((cpe.split(":")[:5] + ["*"] * 13)[:13])
+    found: List[Dict] = []
+    for page in range(3):
+        for attempt in range(3):
+            if page or attempt:
+                time.sleep(GAP * (attempt + 1))  # busy or limited: wait and try again
+            try:
+                r = s.get(NVD, params={"virtualMatchString": every, "resultsPerPage": 2000,
+                                       "startIndex": len(found)}, timeout=60,
+                          headers={"User-Agent": "SecurityAudit/1.0"})
+            except requests.RequestException:
+                r = None
+            if r is not None and r.status_code in (200, 404):
+                break
+        else:
+            return None
+        answer = r.json() if r.status_code == 200 else {}
+        got = answer.get("vulnerabilities") or []
+        found += got
+        if not got or len(found) >= (answer.get("totalResults") or 0):
+            break
+    return {"vulnerabilities": found}
 
 
 def lookup(cpes: str, session=None) -> Optional[Dict]:
