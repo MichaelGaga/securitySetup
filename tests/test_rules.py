@@ -173,3 +173,16 @@ def test_installed_copy_keeps_data_in_appdata(tmp_path, monkeypatch):
     assert paths.data_dir() == tmp_path / "app" / "Audit data"   # portable copy
     (tmp_path / "app" / "installed.txt").write_text("x")
     assert paths.data_dir() == tmp_path / "roaming" / "Security Audit"   # installed copy
+
+
+def test_imac_with_airplay_is_not_a_speaker():
+    from secaudit.collect.lan import guess_kind
+    from secaudit.collect.identify import apple_kind
+    airplay = "Apple _airplay _raop _companion-link"
+    assert guess_kind([], "Mikes-iMac", False, airplay) == "Mac"
+    assert guess_kind([5000, 7000], "Office", False, airplay + " iMac21,1") == "Mac"
+    assert guess_kind([], "Lounge", False, airplay + " AudioAccessory5,1") == "Speaker"
+    assert guess_kind([], "Lounge", False, airplay + " AppleTV14,1") == "TV or media player"
+    assert guess_kind([], "Studio", False, airplay + " _rfb _smb") == "Mac"
+    assert guess_kind([], "Kitchen", False, "Sonos _raop _spotify-connect") == "Speaker"
+    assert apple_kind("MacBookPro18,3") == "Mac" and apple_kind("Mac14,2") == "Mac" and apple_kind("") == ""

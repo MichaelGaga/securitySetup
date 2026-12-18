@@ -83,7 +83,7 @@ def netbios(ip: str, timeout: float = 1.2) -> Dict[str, str]:
 
 # ------------------------------------------------------------ mDNS (Bonjour) ---
 def _qname(name: str) -> bytes:
-    return b"".join(bytes([len(p)]) + p.encode() for p in name.split(".") if p) + b"\0"
+    return b"".join(bytes([len(p.encode())]) + p.encode() for p in name.split(".") if p) + b"\0"
 
 
 def _read_name(data: bytes, pos: int, depth: int = 0) -> (str, int):
@@ -143,7 +143,7 @@ def _mdns_ask(ip: str, name: str, qtype: int, timeout: float) -> List[Dict]:
 
 
 SERVICES = {  # what a Bonjour service type means, in plain words
-    "_airplay": "AirPlay (screen or music casting)", "_raop": "AirPlay speaker", "_googlecast": "Chromecast casting",
+    "_airplay": "AirPlay (screen or music casting)", "_raop": "AirPlay audio", "_googlecast": "Chromecast casting",
     "_spotify-connect": "Spotify Connect", "_ipp": "Printer", "_ipps": "Printer (secure)", "_printer": "Printer",
     "_pdl-datastream": "Printer", "_scanner": "Scanner", "_uscan": "Scanner", "_smb": "Windows file sharing",
     "_afpovertcp": "Mac file sharing", "_ssh": "Remote login (SSH)", "_sftp-ssh": "File transfer (SFTP)",
@@ -172,11 +172,49 @@ def mdns(ip: str, timeout: float = 1.0) -> Dict:
     if types:
         out["services"] = types
     if "_device-info" in types or any(t in types for t in ("_airplay", "_companion-link", "_raop")):
-        for r in _mdns_ask(ip, f"{out.get('name') or ''}._device-info._tcp.local" if out.get("name") else "_device-info._tcp.local", 16, timeout):
-            for kv in r.get("value") or [] if r["type"] == 16 else []:
-                if kv.lower().startswith("model="):
-                    out["model_code"] = kv.split("=", 1)[1]
+        model = _apple_model(ip, [t for t in ("_device-info", "_companion-link", "_airplay", "_raop") if t in types] or ["_device-info"], timeout)
+        if model:
+            out["model_code"] = model
     return out
+
+
+def _model_in(records: List[Dict]) -> str:
+    """Apple's model code (like iMac21,1 or AudioAccessory5,1) from any TXT record."""
+    for r in records:
+        for kv in r.get("value") or [] if r["type"] == 16 else []:
+            key, _, val = kv.partition("=")
+            if key.lower() in ("model", "am", "rpmd") and val:
+                return val
+    return ""
+
+
+def _apple_model(ip: str, types: List[str], timeout: float) -> str:
+    """Apple devices put their model in the details of the services they offer."""
+    for t in types:
+        answers = _mdns_ask(ip, f"{t}._tcp.local", 12, timeout)
+        found = _model_in(answers)
+        for r in answers:
+            if found:
+                break
+            if r["type"] == 12 and r.get("value", "").endswith(f"{t}._tcp.local"):
+                found = _model_in(_mdns_ask(ip, r["value"], 16, timeout))
+        if found:
+            return found
+    return ""
+
+
+def apple_kind(model: str) -> str:
+    """What an Apple model code means: iMac21,1 is a Mac, AudioAccessory5,1 a HomePod."""
+    m = (model or "").lower()
+    if re.match(r"(imac|macbook|macmini|macpro|mac\d)", m):
+        return "Mac"
+    if m.startswith("audioaccessory"):
+        return "Speaker"
+    if m.startswith("appletv"):
+        return "TV or media player"
+    if m.startswith(("iphone", "ipad", "ipod")):
+        return "Phone or tablet"
+    return ""
 
 
 def service_names(types: List[str]) -> List[str]:

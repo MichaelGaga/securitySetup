@@ -99,6 +99,13 @@ def guess_kind(ports: List[int], name: str, is_router: bool, clues: str = "", pr
     has = lambda *words: any(re.search(rf"\b{re.escape(w)}\b", n) if len(w) <= 3 else w in n for w in words)  # noqa: E731
     if is_router or has("internetgatewaydevice"):
         return "Router"
+    apple = identify.apple_kind(next((w for w in n.split() if re.match(r"(imac|macbook|macmini|macpro|mac\d|audioaccessory|appletv)", w)), ""))
+    if apple:
+        return apple
+    # Macs offer AirPlay audio too, so check for a computer before calling it a speaker.
+    if 548 in ports or has("macbook", "imac", "mac mini", "mac pro", "mac studio", "mac-", "_afpovertcp") or (
+            has("_raop", "_airplay", "_companion-link") and has("_rfb", "_smb", "_ssh", "_sftp-ssh", "_workstation")):
+        return "Mac"
     if has("nintendo", "playstation", "xbox", "sony interactive"):
         return "Games console"
     if 62078 in ports or has("iphone", "ipad", "android", "galaxy", "pixel", "phone", "oneplus", "xiaomi", "oppo"):
@@ -118,7 +125,7 @@ def guess_kind(ports: List[int], name: str, is_router: bool, clues: str = "", pr
     if has("ubiquiti", "unifi", "access point", "switch", "mikrotik", "aruba", "ruckus", "meraki", "extender", "mesh",
            "eero", "deco", "orbi", "velop"):
         return "Network equipment"
-    if 548 in ports or has("macbook", "imac", "mac mini", "mac-", "_afpovertcp", "_companion-link"):
+    if has("_companion-link"):
         return "Mac"
     if 3389 in ports or 445 in ports or 139 in ports or 135 in ports or 5357 in ports or has("desktop-", "laptop-", "_smb"):
         return "Windows PC"
