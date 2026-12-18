@@ -1,12 +1,15 @@
 """Runs a full scan, step by step, reporting progress. Everything it does only reads."""
 
+import ipaddress
 import socket
+import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from typing import Any, Callable, Dict, List, Optional
 
 from . import __version__
-from .collect import internet, lan, local, updates
+from .collect import internet, lan, listen, local, updates, vulns
 from .ps import as_list
 
 Progress = Callable[[str, float], None]
@@ -34,6 +37,38 @@ def internet_check(lan_result: Optional[Dict] = None) -> Dict[str, Any]:
             "checked_at": datetime.now().isoformat(timespec="seconds")}
 
 
+LISTEN_SECONDS = 60
+
+
+def merge_heard(lan_result: Dict[str, Any], heard: Dict[str, Dict], own_ip: str) -> int:
+    """Adds what devices announced to the scan's devices. Returns how many were new."""
+    devices = lan_result.setdefault("devices", [])
+    by_ip = {d["ip"]: d for d in devices}
+    try:
+        net = ipaddress.ip_network(lan_result.get("range") or "", strict=False)
+    except ValueError:
+        net = None
+    new = 0
+    for ip, h in heard.items():
+        d = by_ip.get(ip)
+        if d is None:
+            try:
+                if not net or ipaddress.ip_address(ip) not in net or ip == own_ip:
+                    continue
+            except ValueError:
+                continue
+            name = next(iter((h.get("mdns_name") or []) + (h.get("nbns_names") or [])), "")
+            clues = " ".join(h.get("ssdp", []) + h.get("ssdp_types", []) + h.get("wsd_types", []) + h.get("mdns_services", []))
+            d = {"ip": ip, "mac": "", "name": name, "ports": [], "this_pc": False, "router": False,
+                 "kind": lan.guess_kind([], name, False, clues), "vendor": "", "private_mac": False,
+                 "ping": None, "rdns": "", "netbios": {}, "mdns": {}, "upnp": {}, "services": {}, "heard_only": True}
+            devices.append(d)
+            by_ip[ip] = d
+            new += 1
+        d["heard"] = h
+    return new
+
+
 def run(client: Dict[str, Any], progress: Progress = lambda *_: None,
         do_updates: bool = True, do_lan: bool = True) -> Dict[str, Any]:
     started = datetime.now()
@@ -50,7 +85,17 @@ def run(client: Dict[str, Any], progress: Progress = lambda *_: None,
     if do_lan and ip:
         def lp(text, frac):
             progress(text, 0.25 + 0.45 * frac)
+        heard: Dict[str, Any] = {}
+        stop = threading.Event()
+        ear = threading.Thread(target=lambda: heard.update(listen.listen(LISTEN_SECONDS, ip, stop=stop)), daemon=True)
+        ear.start()
+        listen_started = time.time()
         lan_result = lan.scan(ip, prefix, net.get("gateway"), (net.get("mac") or "").replace("-", ":"), lp)
+        progress("Looking up known security holes in device software", 0.7)
+        try:
+            lan_result["holes"] = vulns.check(lan_result["devices"], lambda t, f: progress(t, 0.7 + 0.04 * f))
+        except Exception as e:  # noqa: BLE001 - no internet or NIST down: report it as not checked
+            lan_result["holes"] = {"software": {}, "looked_up": 0, "failed": -1, "error": str(e)[:200]}
         progress("Asking the router about auto port opening", 0.71)
         gw = lan.upnp_gateway()
         lan_result["upnp"] = bool(gw and (not net.get("gateway") or gw["ip"] == net.get("gateway")))
@@ -68,6 +113,15 @@ def run(client: Dict[str, Any], progress: Progress = lambda *_: None,
     if client.get("emails"):
         progress("Checking email addresses against known data breaches", 0.86)
         breaches = check_breaches(client["emails"])
+
+    if do_lan and ip:
+        left = LISTEN_SECONDS - (time.time() - listen_started)
+        if left > 1:
+            progress(f"Listening to what devices announce ({int(left)} seconds left)", 0.88)
+        ear.join(timeout=LISTEN_SECONDS + 10)
+        stop.set()
+        lan_result["listen"] = {k: v for k, v in heard.items() if k != "heard"}
+        lan_result["listen"]["new_devices"] = merge_heard(lan_result, heard.get("heard") or {}, ip)
 
     if pending:
         progress("Asking Windows Update what's waiting to install", 0.9)

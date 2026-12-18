@@ -201,10 +201,22 @@ function devDetail(d) {
     ${d.deep && d.listening && d.listening.length ? `<div class="c"><span>Open to the network</span><b>${esc(d.listening.slice(0, 8).map(l => l.port).join(', '))}${d.listening.length > 8 ? '...' : ''}</b></div>` : ''}</div>
     ${d.net && d.net.length ? `<div class="mono label">What it says about itself</div><div class="checks">${rows(d.net)}</div>` : ''}
     ${services.length ? `<div class="mono label">Open services (${services.length})</div><div class="svc">${services.map(x => `<div class="s"><div><b>Port ${x.port}</b> <span class="${tone(x.tone)}">${esc(x.what)}</span></div>${x.detail ? `<div class="sub">${esc(x.detail)}</div>` : ''}</div>`).join('')}</div>` : ''}
+    ${d.holes && d.holes.length ? `<div class="mono label">Known security holes</div><div class="svc">${d.holes.map(h => `<div class="s"><div><b>${esc(h.name)}</b> <span class="${tone(h.tone)}">${esc(h.value)}</span></div>${h.note ? `<div class="sub">${esc(h.note)}</div>` : ''}${(h.top || []).map(t => `<div class="sub hole"><span class="mono">${esc(t.id)}</span> · ${t.score ? esc(t.score.toFixed(1)) + ' of 10' : 'not rated yet'}${t.exploited ? ' · <b class="t-bad">used in attacks</b>' : ''}${t.about ? `<div>${esc(t.about)}</div>` : ''}</div>`).join('')}</div>`).join('')}</div>` : ''}
+    ${d.heard && d.heard.length ? `<div class="mono label">Heard on the network</div><div class="checks">${rows(d.heard)}</div>` : ''}
     ${d.announces && d.announces.length ? `<div class="mono label">Offers on the network</div><div class="pills">${d.announces.map(a => `<span>${esc(a)}</span>`).join('')}</div>` : ''}
     ${!d.deep ? `<div class="muted" style="font-size:14px;line-height:1.5">Everything here came from asking the device over the network, the same way phones and printers find each other. Nothing signed in to it. ${d.kind === 'Windows PC' ? 'Run this app on it to check its updates, antivirus and encryption.' : ''}</div>` : ''}
     ${d.findings && d.findings.length ? `<div class="mono label">What to fix</div>${d.findings.slice(0, 5).map(id => { const f = M.findings.find(x => x.id === id); return f ? `<div class="fixlink" data-finding="${esc(f.id)}"><span>${esc(f.title)}</span><span>Open</span></div>` : ''; }).join('')}` : ''}
     <div class="actions" style="justify-content:flex-end">${d.this_pc ? scanBtn('Rescan this device') : ''}<button class="btn" data-close="device">Back to list</button></div></aside>`;
+}
+/* What the scan heard by listening, and whether software versions could be looked up. */
+function listenNote(n) {
+  const l = n.listen, h = n.holes || {};
+  const bits = [];
+  if (l) bits.push(l.heard ? `Listened for ${l.seconds} seconds and heard ${plural(l.heard, 'device')} announce themselves${l.new_devices ? `, ${l.new_devices} the scan didn't find` : ''}.` +
+    (l.askers ? ` ${plural(l.askers, 'device')} asked everyone for names, which can leak passwords.` : '')
+    : `Listened for ${l.seconds} seconds. No device announced itself.`);
+  if (h.looked_up) bits.push(h.failed ? `Couldn't reach the known-holes list for ${plural(h.failed, 'program')}. Rescan when online.` : `Checked ${plural(h.looked_up, 'program')} on these devices against the public list of known security holes.`);
+  return bits.length ? `<div class="hint listen">${esc(bits.join(' '))}</div>` : '';
 }
 function devices() {
   if (!M.has_scan) return crumb(2) + head('Devices', 'Nothing scanned yet') + scanBox() + welcome();
@@ -300,6 +312,7 @@ function network() {
       : `${toggle}<div class="split"><div class="list"><table class="t"><thead><tr><th>Device</th><th>Type</th><th>Maker</th><th>Address</th><th>Answers on</th><th>Status</th></tr></thead><tbody>
       ${lan.map((x, i) => `<tr class="r ${x.id === sel.device ? 'sel' : ''}" data-device="${esc(x.id)}" style="animation-delay:${i * 30}ms"><td class="nm">${esc(x.name)}</td><td>${esc(x.this_pc ? 'This PC' : x.kind)}</td><td>${esc(x.vendor || '')}</td><td>${esc(x.ip)}<div class="sub">${esc(x.mac)}</div></td><td>${esc(x.deep ? (x.listening || []).slice(0, 5).map(l => l.port).join(', ') : ((x.services || []).map(s => s.port).slice(0, 6).join(', ') + ((x.services || []).length > 6 ? '...' : '') || 'None'))}</td><td>${chip(x.status)}</td></tr>`).join('')}</tbody></table>
       <div class="hint">Found by checking every address on ${esc(n.range || 'the network')}. Select a device to see everything it shares over the network. Some phones hide while asleep, so the count can change between scans.</div></div>${d ? devDetail(d) : ''}</div>`;
+    body = listenNote(n) + body;
   } else {
     const e = n.email;
     body = `<div class="row" style="align-items:flex-start"><section class="card rise" style="flex:1 1 480px"><div class="card-head"><h2 class="serif">Email domain</h2><span class="mono label">${esc((e && e.domain) || 'Not set')}</span></div>

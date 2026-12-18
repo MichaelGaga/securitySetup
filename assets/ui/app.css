@@ -271,3 +271,7 @@ table.t{width:100%;border-collapse:collapse;border:1px solid var(--line);backgro
 .legend{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}
 .legend span{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);background:#fff;padding:6px 10px;font-size:14px;color:var(--text)}
 .legend svg{color:var(--blue)}
+
+.svc .hole{margin-top:6px;padding-left:10px;border-left:2px solid var(--line,#e3e8f2)}
+.svc .hole div{margin-top:2px}
+.hint.listen{margin:0 0 12px}

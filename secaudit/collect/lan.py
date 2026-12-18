@@ -245,6 +245,8 @@ def scan(ip: str, prefix: int, gateway: Optional[str], my_mac: str = "",
             if ssdp[h].get("location"):
                 info["upnp"].update(identify.upnp_description(ssdp[h]["location"]))
         info["services"] = {str(p): d for p in open_ports[h] for d in [identify.service_detail(h, p)] if d}
+        if 53 in open_ports[h]:
+            info["dns_version"] = identify.dns_version(h)
         return h, info
 
     devices = []
@@ -263,6 +265,7 @@ def scan(ip: str, prefix: int, gateway: Optional[str], my_mac: str = "",
                 "kind": "This PC" if h == ip else guess_kind(ports, name, h == gateway, clues, identify.is_private_mac(mac)),
                 "vendor": vendor, "private_mac": identify.is_private_mac(mac), "ping": pings.get(h),
                 "rdns": info["rdns"], "netbios": nb, "mdns": md, "upnp": up, "services": info.get("services", {}),
+                "dns_version": info.get("dns_version", ""),
             })
             progress(f"Asking {len(found)} devices what they are", 0.6 + 0.35 * (n + 1) / max(1, len(found)))
     return {"devices": devices, "range": str(net)}

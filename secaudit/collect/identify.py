@@ -367,6 +367,39 @@ def service_detail(ip: str, port: int) -> Dict[str, str]:
     return {}
 
 
+# ------------------------------------------------------------- name server ---
+def dns_version(ip: str, timeout: float = 1.0) -> str:
+    """Asks a name server which software it runs (the standard "version.bind" question).
+
+    Routers often answer with something like "dnsmasq-2.80". Many refuse, which is fine."""
+    packet = struct.pack(">HHHHHH", 0x5341, 0x0100, 1, 0, 0, 0) + _qname("version.bind") + struct.pack(">HH", 16, 3)
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    s.settimeout(timeout)
+    try:
+        s.sendto(packet, (ip, 53))
+        data, _ = s.recvfrom(2048)
+    except OSError:
+        return ""
+    finally:
+        s.close()
+    try:
+        an = struct.unpack(">H", data[6:8])[0]
+        pos = 12
+        _, pos = _read_name(data, pos)
+        pos += 4
+        for _ in range(an):
+            _, pos = _read_name(data, pos)
+            rtype, _, _, rdlen = struct.unpack(">HHIH", data[pos:pos + 10])
+            pos += 10
+            if rtype == 16 and rdlen:
+                n = data[pos]
+                return data[pos + 1:pos + 1 + n].decode("utf-8", "ignore").strip()[:80]
+            pos += rdlen
+    except (struct.error, IndexError):
+        pass
+    return ""
+
+
 # ------------------------------------------------------------- likely system ---
 def system_from_ttl(ttl: Optional[int]) -> str:
     if not ttl:

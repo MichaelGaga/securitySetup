@@ -190,6 +190,24 @@ FIXES = {
         why="No DKIM signing was found, so receivers can't verify your emails weren't changed or faked.",
         steps=["Turn on DKIM in your email provider's admin centre (Microsoft 365: Defender > Email authentication).",
                "Add the DNS records it gives you."]),
+    "known_holes": dict(
+        area="Network", effort="30 min",
+        why="This device reports software with publicly known security holes. Attackers on the network, "
+            "or on the internet if the device is reachable from there, use lists of exactly these.",
+        steps=["Install the latest firmware or software update for the device from its maker's website or its own settings page.",
+               "If the maker no longer offers updates, plan to replace it, and switch off the service if it isn't needed.",
+               "Rescan afterwards to confirm it reports a newer version."]),
+    "old_name_lookup": dict(
+        area="Network", effort="15 min per PC, or once for all with Group Policy",
+        why="When this PC can't find a name (like a mistyped shared folder), it asks every device on the network. "
+            "Anyone on the same network can answer 'that's me', and the PC sends them its sign-in details, "
+            "which can then be cracked offline.",
+        steps=["Turn off LLMNR: open Group Policy (gpedit.msc) > Computer Configuration > Administrative Templates > "
+               "Network > DNS Client, and set 'Turn off multicast name resolution' to Enabled. On Windows Home, set the "
+               "registry value HKLM\\Software\\Policies\\Microsoft\\Windows NT\\DNSClient EnableMulticast to 0.",
+               "Turn off NetBIOS: Control Panel > Network and Sharing Center > Change adapter settings > the network adapter > "
+               "Properties > Internet Protocol Version 4 > Properties > Advanced > WINS > Disable NetBIOS over TCP/IP.",
+               "For several PCs, set both with Group Policy or Intune so every PC gets them."]),
     "breached": dict(
         area="Accounts", effort="15 min",
         why="This email address appears in a known data breach. If the same password is used anywhere, attackers already have it.",

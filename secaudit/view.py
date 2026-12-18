@@ -80,7 +80,8 @@ def build(store: Store) -> Dict[str, Any]:
             d["net"].append({"label": "Seen in", "value": f"{count} of {len(scans)} scan{'s' if len(scans) != 1 else ''}", "tone": ""})
         deep = next((x for x in devices if (d["ip"] and x.get("ip") == d["ip"]) or (d["name"] or "").lower() == x["name"].lower()), None)
         if deep:  # a PC scanned in full: keep its full checks and add what the network says about it
-            deep.update(net=d["net"], services=d["services"], announces=d["announces"], vendor=d["vendor"])
+            deep.update(net=d["net"], services=d["services"], announces=d["announces"], vendor=d["vendor"],
+                        holes=d["holes"], heard=d["heard"])
             continue
         devices.append(d)
 

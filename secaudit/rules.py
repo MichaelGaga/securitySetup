@@ -280,6 +280,18 @@ def analyse_pc(facts: Dict, today: Optional[date] = None) -> Dict[str, Any]:
     elif smb:
         checks.append({"label": "Old file sharing (SMB1)", "value": "Off", "tone": "good"})
 
+    nl = facts.get("name_lookup") or {}
+    if nl:
+        llmnr_on = str(nl.get("llmnr_policy")) != "0"
+        nb_on = any(isinstance(a, dict) and str(a.get("option")) != "2" for a in as_list(nl.get("netbios")))
+        if llmnr_on or nb_on:
+            findings.append(_f("old_name_lookup", "medium", "This PC asks the whole network for names it can't find",
+                               f"Devices · {pc}", key=pc, device=pc))
+            which = " and ".join(x for x, on in (("LLMNR", llmnr_on), ("NetBIOS", nb_on)) if on)
+            checks.append({"label": "Old name lookups", "value": f"On ({which})", "tone": "warn"})
+        else:
+            checks.append({"label": "Old name lookups", "value": "Off", "tone": "good"})
+
     sb = facts.get("secure_boot")
     if sb is not None and str(sb) == "0":
         findings.append(_f("secure_boot_off", "low", "Secure Boot is off", f"Devices · {pc}", key=pc, device=pc))
@@ -505,6 +517,27 @@ def analyse_network(facts: Dict, lan: Optional[Dict], internet: Optional[Dict], 
                 findings.append(_f("vnc_open", "medium", f"Screen sharing (VNC) open on {label}", where + " · port 5900", key=d["ip"]))
             if 21 in d.get("ports", []):
                 findings.append(_f("ftp_open", "low", f"FTP file transfer open on {label}", where + " · port 21", key=d["ip"]))
+    holes = lan.get("holes") or {}
+    for d in devices:
+        label = d.get("name") or ("the " + (d.get("kind") or "device").lower())
+        where = f"Network · {'Router' if d.get('router') else label} · {d['ip']}"
+        for sw, r in device_holes(d, holes):
+            if not r or not r.get("count"):
+                continue
+            n = r["count"]
+            why = FIXES["known_holes"]["why"] + f" The worst is rated {r['worst']:.1f} out of 10"
+            why += f", and {r['exploited']} {'has' if r['exploited'] == 1 else 'have'} been used in real attacks." if r.get("exploited") else "."
+            if sw.get("maybe_patched"):
+                why += (" It reports a Linux maker's build, and those makers often fix holes without changing the "
+                        "version number, so check it has its latest updates before treating this as urgent.")
+            findings.append(_f("known_holes", hole_sev(r, sw),
+                               f"{sw['name']} {sw['version']} on {'the router' if d.get('router') else label} has "
+                               f"{n} known security hole{'s' if n != 1 else ''}",
+                               where, key=f"{d['ip']}-{sw['key']}", why=why))
+        h = d.get("heard") or {}
+        if not d.get("this_pc") and (h.get("llmnr") or h.get("nbns")):
+            findings.append(_f("old_name_lookup", "medium", f"{label[0].upper() + label[1:]} asks the whole network for names it can't find",
+                               where, key=d["ip"]))
     unknown = [d for d in devices if d.get("kind") == "Unknown device" and not d.get("name") and not d.get("vendor")]
     if len(unknown) >= 1:
         findings.append(_f("unknown_devices", "low",
@@ -585,7 +618,51 @@ def analyse_network(facts: Dict, lan: Optional[Dict], internet: Optional[Dict], 
         "router_rows": rows, "wifi": wifi, "open_from_internet": open_from_internet,
         "internet_checked": ip_ports is not None, "devices_found": len(devices), "unknown": len(unknown),
         "email": email or None, "dns_rows": dns_rows, "findings": findings,
+        "holes": {"looked_up": holes.get("looked_up", 0), "failed": holes.get("failed", 0),
+                  "checked": bool(holes) and holes.get("failed", 0) != -1},
+        "listen": listen_summary(lan.get("listen"), devices),
     }
+
+
+def device_holes(d: Dict, holes: Dict):
+    """Each piece of software a device reports, with what the known-holes list said (None: not checked)."""
+    results = (holes or {}).get("software") or {}
+    return [(sw, results.get(sw["key"])) for sw in d.get("software") or []]
+
+
+def hole_sev(r: Dict, sw: Dict) -> str:
+    sev = "high" if r.get("exploited") or r.get("worst", 0) >= 9 else "medium" if r.get("worst", 0) >= 7 else "low"
+    return "low" if sw.get("maybe_patched") else sev
+
+
+def listen_summary(listen: Optional[Dict], devices: List[Dict]) -> Optional[Dict]:
+    if not listen:
+        return None
+    heard = [d for d in devices if d.get("heard")]
+    return {"seconds": listen.get("seconds", 0), "how": listen.get("how", ""), "ports": listen.get("ports") or [],
+            "heard": len(heard), "new_devices": listen.get("new_devices", 0),
+            "askers": sum(1 for d in heard if not d.get("this_pc") and ((d["heard"].get("llmnr")) or d["heard"].get("nbns")))}
+
+
+HEARD = [  # what a device was heard doing -> (row label, warn?)
+    ("llmnr", "Asks everyone for names (LLMNR)", True),
+    ("nbns", "Asks everyone for names (NetBIOS)", True),
+    ("nbns_names", "Tells everyone its Windows name", False),
+    ("mdns_name", "Announces itself on Bonjour as", False),
+    ("ssdp", "Announces itself over UPnP as", False),
+    ("ssdp_search", "Looks for other devices (UPnP)", False),
+    ("wsd_types", "Windows device discovery", False),
+]
+
+
+def heard_rows(h: Dict) -> List[Dict[str, str]]:
+    rows = []
+    for key, label, warn in HEARD:
+        values = [v for v in h.get(key) or [] if v]
+        if values:
+            shown = ", ".join(values[:4]) + (f" and {len(values) - 4} more" if len(values) > 4 else "")
+            rows.append({"label": label, "value": shown if key != "ssdp_search" else "Yes", "tone": "warn" if warn else ""})
+    return rows
 
 
 def _port_name(p: int) -> str:
@@ -640,6 +717,22 @@ def lan_devices(lan: Optional[Dict], shared: str = "") -> List[Dict[str, Any]]:
         sev = "high" if 23 in ports else "medium" if 5900 in ports else (
             "low" if d.get("kind") == "Unknown device" and not d.get("vendor") and not d.get("name") else "info")
         nb, md, up = d.get("netbios") or {}, d.get("mdns") or {}, d.get("upnp") or {}
+        h = d.get("heard") or {}
+        holes = []
+        for sw, r in device_holes(d, (lan or {}).get("holes")):
+            if r is None:
+                holes.append({"name": f"{sw['name']} {sw['version']}", "value": "Couldn't check", "tone": "muted", "top": []})
+                continue
+            hs = hole_sev(r, sw) if r["count"] else "info"
+            sev = worst([sev, hs]) or sev
+            value = ("None known" if not r["count"] else
+                     f"{r['count']} known, worst {r['worst']:.1f} of 10" + (f", {r['exploited']} used in attacks" if r.get("exploited") else ""))
+            holes.append({"name": f"{sw['name']} {sw['version']}", "value": value,
+                          "tone": "good" if not r["count"] else "bad" if hs == "high" else "warn",
+                          "note": "A Linux maker's build: it may already be fixed without a new version number." if sw.get("maybe_patched") and r["count"] else "",
+                          "top": [{"id": t["id"], "score": t["score"], "exploited": t["exploited"], "about": t["about"]} for t in r["top"][:3]]})
+        if h.get("llmnr") or h.get("nbns"):
+            sev = worst([sev, "medium"]) or sev
         services = [_service_row(p, (d.get("services") or {}).get(str(p)) or {}) for p in ports]
         vendor = d.get("vendor") or up.get("maker") or ""
         kind = shared if d.get("router") and shared else d.get("kind")
@@ -651,8 +744,10 @@ def lan_devices(lan: Optional[Dict], shared: str = "") -> List[Dict[str, Any]]:
              "tone": "" if vendor else "muted"},
             {"label": "Model", "value": " ".join(x for x in (up.get("model"), up.get("model_number")) if x)
                 or md.get("model_code") or "Not shared", "tone": "" if up.get("model") or md.get("model_code") else "muted"},
-            {"label": "Bonjour name", "value": md.get("name") or "Not shared", "tone": "" if md.get("name") else "muted"},
-            {"label": "Windows name", "value": nb.get("name") or "Not shared", "tone": "" if nb.get("name") else "muted"},
+            {"label": "Bonjour name", "value": md.get("name") or next(iter(h.get("mdns_name") or []), "Not shared"),
+             "tone": "" if md.get("name") or h.get("mdns_name") else "muted"},
+            {"label": "Windows name", "value": nb.get("name") or next(iter(h.get("nbns_names") or []), "Not shared"),
+             "tone": "" if nb.get("name") or h.get("nbns_names") else "muted"},
             {"label": "DNS name", "value": d.get("rdns") or "None", "tone": "" if d.get("rdns") else "muted"},
         ]
         if nb.get("workgroup"):
@@ -667,11 +762,13 @@ def lan_devices(lan: Optional[Dict], shared: str = "") -> List[Dict[str, Any]]:
             net.append({"label": "Likely system", "value": system, "tone": ""})
         if ping:
             net.append({"label": "Reply time", "value": "under 1 ms" if ping.get("ms", 0) < 1 else f"{ping['ms']:.0f} ms", "tone": ""})
+        elif d.get("heard_only"):
+            net.append({"label": "Found by", "value": "Listening only: it didn't answer the scan", "tone": ""})
         else:
             net.append({"label": "Answers pings", "value": "No (found from the address table)", "tone": "muted"})
         if d.get("private_mac"):
             net.append({"label": "Private address", "value": "Yes, it hides its real hardware address", "tone": ""})
-        announces = service_names(md.get("services") or [])
+        announces = service_names(list(dict.fromkeys((md.get("services") or []) + (h.get("mdns_services") or []))))
         names = [f"{p} ({_port_name(p)})" for p in ports]
         out.append({
             "id": d["ip"], "name": name,
@@ -681,7 +778,8 @@ def lan_devices(lan: Optional[Dict], shared: str = "") -> List[Dict[str, Any]]:
             "fw": "Not checked", "fw_tone": "muted", "status": sev, "deep": False,
             "checks": [{"label": "Answers on", "value": ", ".join(names) if names else "No common ports", "tone": "warn" if sev in ("high", "medium") else ""}],
             "net": net, "services": services, "announces": announces, "router": bool(d.get("router")),
-            "used_by": "", "model": "", "last_seen": "Online now", "listening": [],
+            "holes": holes, "heard": heard_rows(h),
+            "used_by": "", "model": "", "last_seen": "Heard on the network" if d.get("heard_only") else "Online now", "listening": [],
         })
     return out
 

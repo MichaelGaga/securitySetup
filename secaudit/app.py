@@ -69,6 +69,31 @@ def selftest() -> int:
             told = [r for r in d.get("net") or [] if r.get("tone") != "muted"]
             lines.append(f"  {d['name']} · {d['kind']} · {d.get('ip')} · maker {d.get('vendor') or 'unknown'} · "
                          f"{len(d.get('services') or [])} services · " + "; ".join(f"{r['label']}: {r['value']}" for r in told[:6]))
+        ls = (scan.get("lan") or {}).get("listen") or {}
+        lines.append(f"Network listen: {ls.get('seconds')}s via {ls.get('how')} on ports {ls.get('ports')} · {ls.get('packets')} packets · "
+                     f"summary {m['network'].get('listen')}")
+        for ip_, h in list((ls.get("heard") or {}).items())[:8] if isinstance(ls.get("heard"), dict) else []:
+            lines.append(f"  heard {ip_}: {json.dumps(h)[:200]}")
+        lines.append(f"Known holes: {m['network'].get('holes')} · software seen: "
+                     + "; ".join(f"{d['ip']} {sw['name']} {sw['version']}" for d in (scan.get('lan') or {}).get('devices', []) for sw in d.get('software') or []))
+        try:
+            from .collect import listen as _listen, vulns as _vulns
+            r = _vulns.lookup("cpe:2.3:a:openbsd:openssh:7.4")
+            lines.append("Known-holes list test (OpenSSH 7.4): " + (f"{r['count']} holes, worst {r['worst']}, {r['exploited']} used in attacks, e.g. "
+                         + ", ".join(t['id'] for t in r['top'][:3]) if r else "couldn't reach it"))
+            import socket as _s, threading as _t
+            from .collect.identify import _qname
+            got = {}
+            th = _t.Thread(target=lambda: got.update(_listen.listen(4, (facts.get("net") or [{}])[0].get("ipv4", "") if isinstance(facts.get("net"), list) else "", include_self=True)))
+            th.start(); time.sleep(1.2)
+            q = _s.socket(_s.AF_INET, _s.SOCK_DGRAM)
+            q.setsockopt(_s.IPPROTO_IP, _s.IP_MULTICAST_TTL, 1)
+            q.sendto(b"\x00\x07\x00\x00\x00\x01\x00\x00\x00\x00\x00\x00" + _qname("selftest-name") + b"\x00\x01\x00\x01", ("224.0.0.252", 5355))
+            q.close(); th.join()
+            heard_own = any("selftest-name" in (h.get("llmnr") or []) for h in (got.get("heard") or {}).values())
+            lines.append(f"Listener test: {got.get('how')} on {got.get('ports')} · heard its own test name lookup: {'yes' if heard_own else 'no'}")
+        except Exception as e:  # noqa: BLE001
+            lines.append(f"Extra checks failed: {e!r}")
         lines.append("Listening ports: " + ", ".join(str(x.get("port")) for x in (facts.get("listening") or [])[:20]))
         lines.append("Wi-Fi/net: " + json.dumps(facts.get("net"))[:400])
         lines.append("Email records: " + "; ".join(f"{r['label']}: {r['value']}" for r in m["network"].get("dns_rows", [])))

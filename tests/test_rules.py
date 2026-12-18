@@ -186,3 +186,38 @@ def test_imac_with_airplay_is_not_a_speaker():
     assert guess_kind([], "Studio", False, airplay + " _rfb _smb") == "Mac"
     assert guess_kind([], "Kitchen", False, "Sonos _raop _spotify-connect") == "Speaker"
     assert apple_kind("MacBookPro18,3") == "Mac" and apple_kind("Mac14,2") == "Mac" and apple_kind("") == ""
+
+
+def test_known_holes_and_old_name_lookups():
+    from secaudit import rules
+    from secaudit.collect import vulns
+    from secaudit.scanner import merge_heard
+    cam = {"ip": "192.168.1.20", "mac": "", "name": "Front camera", "ports": [80, 22], "kind": "Camera",
+           "services": {"80": {"server": "lighttpd/1.4.35"}, "22": {"greeting": "SSH-2.0-OpenSSH_7.4p1 Debian-10"}}}
+    pc = {"ip": "192.168.1.30", "mac": "", "name": "RECEPTION", "ports": [445], "kind": "Windows PC", "services": {}}
+    lan = {"range": "192.168.1.0/24", "devices": [cam, pc]}
+    vulns_found = {d["ip"]: vulns.find_software(d) for d in lan["devices"]}
+    for d in lan["devices"]:
+        d["software"] = vulns_found[d["ip"]]
+    light, ssh = cam["software"][0]["key"], cam["software"][1]["key"]
+    lan["holes"] = {"looked_up": 2, "failed": 0, "software": {
+        light: {"count": 3, "worst": 9.8, "exploited": 1, "top": [{"id": "CVE-2018-19052", "score": 9.8, "exploited": True, "about": "x"}]},
+        ssh: {"count": 40, "worst": 9.8, "exploited": 0, "top": []}}}
+    new = merge_heard(lan, {"192.168.1.30": {"llmnr": ["fileserver"]},
+                            "192.168.1.44": {"mdns_name": ["Lounge"], "mdns_services": ["_raop", "_sonos"]},
+                            "10.0.0.9": {"llmnr": ["x"]}}, "192.168.1.10")
+    assert new == 1 and lan["devices"][-1]["kind"] == "Speaker"
+    net = rules.analyse_network({}, lan, {}, None)
+    titles = {f["title"]: f["sev"] for f in net["findings"]}
+    assert titles["lighttpd web server 1.4.35 on Front camera has 3 known security holes"] == "high"
+    assert titles["OpenSSH 7.4 on Front camera has 40 known security holes"] == "low"  # Debian build
+    assert titles["RECEPTION asks the whole network for names it can't find"] == "medium"
+    assert net["listen"] is None and net["holes"]["looked_up"] == 2
+    devs = {d["ip"]: d for d in rules.lan_devices(lan)}
+    assert devs["192.168.1.20"]["status"] == "high" and devs["192.168.1.20"]["holes"][0]["tone"] == "bad"
+    assert devs["192.168.1.30"]["heard"][0]["label"].startswith("Asks everyone")
+    assert devs["192.168.1.44"]["last_seen"] == "Heard on the network"
+    pcfacts = {"os": {"computer": "PC1"}, "name_lookup": {"llmnr_policy": None, "netbios": [{"option": 0}]}}
+    assert any(f["kind"] == "old_name_lookup" for f in rules.analyse_pc(pcfacts)["findings"])
+    pcfacts["name_lookup"] = {"llmnr_policy": 0, "netbios": [{"option": 2}]}
+    assert not any(f["kind"] == "old_name_lookup" for f in rules.analyse_pc(pcfacts)["findings"])

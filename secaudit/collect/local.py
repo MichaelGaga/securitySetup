@@ -116,6 +116,12 @@ Try-It 'net' {
        dns = @($_.DNSServer | Where-Object { $_.AddressFamily -eq 2 } | ForEach-Object { $_.ServerAddresses } | Select-Object -Unique);
        mac = "$($_.NetAdapter.MacAddress)"; profile = "$($_.NetProfile.NetworkCategory)"; network_name = "$($_.NetProfile.Name)" } })
 }
+Try-It 'name_lookup' {
+  $pol = Get-ItemProperty 'HKLM:\SOFTWARE\Policies\Microsoft\Windows NT\DNSClient' -ErrorAction SilentlyContinue
+  @{ llmnr_policy = $pol.EnableMulticast;
+     netbios = @(Get-CimInstance Win32_NetworkAdapterConfiguration -Filter 'IPEnabled=true' |
+       ForEach-Object { @{ adapter = $_.Description; option = [int]$_.TcpipNetbiosOptions } }) }
+}
 Try-It 'shares' { @(Get-SmbShare | Where-Object { $_.Name -notmatch '\$$' } | ForEach-Object { @{ name = $_.Name; path = $_.Path } }) }
 Try-It 'wifi' { (netsh wlan show interfaces) -join "`n" }
 $r | ConvertTo-Json -Depth 6 -Compress
