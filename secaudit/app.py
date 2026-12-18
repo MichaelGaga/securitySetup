@@ -79,14 +79,6 @@ def selftest() -> int:
         try:
             from .collect import listen as _listen, vulns as _vulns
             r = _vulns.lookup("cpe:2.3:a:openbsd:openssh:7.4")
-            raw = _vulns._ask("cpe:2.3:a:openbsd:openssh:7.4") or {}
-            vs = raw.get("vulnerabilities") or []
-            dropped = [v["cve"] for v in vs if not _vulns.affects(v.get("cve") or {}, "openbsd:openssh", "7.4")]
-            lines.append(f"Known-holes raw answer: total {raw.get('totalResults')}, got {len(vs)}, "
-                         f"with configurations {sum(1 for v in vs if (v.get('cve') or {}).get('configurations'))}, dropped {len(dropped)}")
-            for c in dropped[:4]:
-                ms = [m for conf in c.get("configurations") or [] for n in conf.get("nodes") or [] for m in n.get("cpeMatch") or [] if "openssh" in m.get("criteria", "")]
-                lines.append(f"  dropped {c.get('id')}: {json.dumps(ms)[:400]}")
             lines.append("Known-holes list test (OpenSSH 7.4): " + (f"{r['count']} holes, worst {r['worst']}, {r['exploited']} used in attacks, e.g. "
                          + ", ".join(t['id'] for t in r['top'][:3]) if r else "couldn't reach it"))
             import socket as _s, threading as _t

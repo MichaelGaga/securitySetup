@@ -180,7 +180,8 @@ def _ask(cpe: str, session=None) -> Optional[Dict]:
     s = session or requests
     for attempt in range(3):
         try:
-            r = s.get(NVD, params={"virtualMatchString": cpe, "resultsPerPage": 2000}, timeout=40,
+            full = ":".join((cpe.split(":") + ["*"] * 13)[:13])  # NIST only checks version ranges on a full code
+            r = s.get(NVD, params={"virtualMatchString": full, "resultsPerPage": 2000}, timeout=40,
                       headers={"User-Agent": "SecurityAudit/1.0"})
         except requests.RequestException:
             r = None
