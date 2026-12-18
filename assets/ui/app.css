@@ -275,3 +275,6 @@ table.t{width:100%;border-collapse:collapse;border:1px solid var(--line);backgro
 .svc .hole{margin-top:6px;padding-left:10px;border-left:2px solid var(--line,#e3e8f2)}
 .svc .hole div{margin-top:2px}
 .hint.listen{margin:0 0 12px}
+.plist{display:flex;flex-direction:column;gap:16px}
+.pills.ports span{font-family:ui-monospace,monospace;font-size:13px}
+.pills.ports span.new{border-color:var(--blue);color:var(--blue);font-weight:600}

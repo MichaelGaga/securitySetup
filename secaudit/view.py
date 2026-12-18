@@ -10,6 +10,7 @@ from typing import Any, Dict, List
 
 from . import __version__, rules
 from .dates import nice_date, nice_time
+from .paths import pentest_enabled
 from .store import Store
 
 
@@ -59,10 +60,11 @@ def build(store: Store) -> Dict[str, Any]:
         "version": __version__, "business": settings.get("business_name") or "",
         "client": client, "clients": store.clients(), "guide_done": bool(settings.get("guide_done")),
         "guide_step": settings.get("guide_step") or "", "data_dir": str(store.root),
+        "pentest_enabled": pentest_enabled(), "pentest_ok": bool(settings.get("pentest_consent")),
     }
     if not scans:
         return {**base, "has_scan": False, "devices": [], "accounts": [], "findings": [],
-                "history": [], "network": None, "score": rules.score([]), "pcs": []}
+                "history": [], "network": None, "score": rules.score([]), "pcs": [], "pentest": None}
 
     latest_per_pc: Dict[str, Dict] = {}
     for s in scans:  # newest first
@@ -114,6 +116,21 @@ def build(store: Store) -> Dict[str, Any]:
         findings = rules.sort_findings(findings + em_findings)
     accounts = accounts + em_accounts
 
+    pentest = newest.get("pentest") if base["pentest_enabled"] else None
+    if pentest:
+        names = {d["ip"]: d["name"] for d in devices if d.get("ip")}
+        pt_findings = rules.pentest_findings(pentest, names)
+        for f in pt_findings:
+            mark = fixed.get(f["id"])
+            f.update(fixed=bool(mark and mark >= newest["scanned_at"]),
+                     in_report=f["id"] not in left_out, fixed_on=nice_date(mark) if mark else "")
+        findings = rules.sort_findings(findings + pt_findings)
+        for d in devices:  # link the new pentest findings to their device and refresh its status
+            d["findings"] = [f["id"] for f in findings if f.get("device") == d["name"] or (f["where"].endswith(d["ip"]) if d["ip"] else False)
+                             or f" · {d['ip']} ·" in f["where"]]
+            if d.get("deep"):
+                d["status"] = rules.worst([f["sev"] for f in findings if f["id"] in d["findings"] and not f["fixed"]]) or "good"
+
     sc = rules.score(findings)
     history = []
     prev_score = None
@@ -134,9 +151,27 @@ def build(store: Store) -> Dict[str, Any]:
         "needs_attention": sum(1 for d in devices if d["status"] in ("critical", "high", "medium")),
         "admins": sum(1 for a in accounts if a.get("admin") and a.get("enabled")),
         "breached": sum(1 for a in accounts if a.get("breach_tone") == "bad"),
+        "pentest": _pentest_view(pentest, devices) if pentest else None,
     }
     model["summary"] = summary_text(model)
     return model
+
+
+def _pentest_view(pentest: Dict, devices: List[Dict]) -> Dict[str, Any]:
+    """Shapes the active-test results for the Pentest page: one row per device, with its name."""
+    names = {d["ip"]: d["name"] for d in devices if d.get("ip")}
+    kinds = {d["ip"]: d.get("kind") for d in devices if d.get("ip")}
+    rows = []
+    for r in pentest.get("devices") or []:
+        ip = r.get("ip") or ""
+        issues = (len(r.get("risky") or []) + len(r.get("admin_open") or [])
+                  + (1 if r.get("anon_ftp") else 0) + len(r.get("reachable_holes") or [])
+                  + sum(1 for t in (r.get("tls") or {}).values()
+                        if t.get("old_tls") or t.get("self_signed") or t.get("cert_expired")))
+        rows.append({**r, "name": names.get(ip) or ip, "kind": kinds.get(ip) or "Unknown device", "issues": issues})
+    rows.sort(key=lambda x: (-x["issues"], x["ip"]))
+    return {"checked_at": nice_time(pentest.get("checked_at") or ""), "tested": pentest.get("tested", 0),
+            "devices": rows, "issues": sum(r["issues"] for r in rows)}
 
 
 def top_findings(model: Dict[str, Any], n: int = 5) -> List[Dict]:

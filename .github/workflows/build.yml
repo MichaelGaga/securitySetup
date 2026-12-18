@@ -68,6 +68,16 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Installer build failed" }
           Get-Item dist\Security-Audit-Setup.exe | Select-Object Name, Length
 
+      # A tiny separate add-on. It installs no program, just drops one marker file that
+      # unlocks the Pentest tab in the app. Uninstalling it removes the marker.
+      - name: Build the Pentest Pack installer
+        run: |
+          $ver = (Select-String -Path secaudit\__init__.py -Pattern '__version__ = "([^"]+)"').Matches[0].Groups[1].Value
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          & $iscc /Q "/DAppVersion=$ver" installer\SecurityAuditPentest.iss
+          if ($LASTEXITCODE -ne 0) { throw "Pentest Pack installer build failed" }
+          Get-Item dist\Security-Audit-Pentest-Setup.exe | Select-Object Name, Length
+
       # Installs it for the current user with no questions, checks the files and the
       # Start menu shortcut are there, then uninstalls it and checks it's gone.
       - name: Test install and uninstall
@@ -89,6 +99,31 @@ jobs:
           if (Test-Path $lnk) { throw "Uninstall left the Start menu shortcut" }
           "Uninstalled OK"
 
+      # Installs the add-on silently, checks the marker lands in %APPDATA%\Security Audit,
+      # then uninstalls it and checks the marker is gone (so the tab locks again).
+      - name: Test the Pentest Pack install and uninstall
+        timeout-minutes: 5
+        run: |
+          $marker = "$env:APPDATA\Security Audit\pentest.enabled"
+          Remove-Item $marker -Force -ErrorAction SilentlyContinue
+          $p = Start-Process dist\Security-Audit-Pentest-Setup.exe -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART","/CURRENTUSER" -PassThru -Wait
+          if ($p.ExitCode -ne 0) { throw "Pentest Pack install failed with code $($p.ExitCode)" }
+          if (-not (Test-Path $marker)) { throw "Pentest Pack did not drop the unlock marker" }
+          "Pentest Pack installed OK, marker at $marker"
+          # Find its uninstaller (per-user Inno uninstaller lives under the user's AppData).
+          $unins = Get-ChildItem "$env:LOCALAPPDATA\Programs" -Recurse -Filter "unins*.exe" -ErrorAction SilentlyContinue |
+                   Where-Object { $_.FullName -match "Pentest" } | Select-Object -First 1
+          if (-not $unins) {
+            $key = Get-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*" -ErrorAction SilentlyContinue |
+                   Where-Object { $_.DisplayName -match "Pentest Pack" } | Select-Object -First 1
+            if ($key) { $unins = [pscustomobject]@{ FullName = ($key.UninstallString -replace '"','') } }
+          }
+          if (-not $unins) { throw "Could not find the Pentest Pack uninstaller" }
+          $u = Start-Process $unins.FullName -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART" -PassThru -Wait
+          for ($i = 0; $i -lt 60 -and (Test-Path $marker); $i++) { Start-Sleep -Seconds 1 }
+          if (Test-Path $marker) { throw "Uninstall left the Pentest Pack marker behind" }
+          "Pentest Pack uninstalled OK, tab locked again"
+
       - name: Put the installer and zip on the Latest release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -96,4 +131,4 @@ jobs:
           $ver = (Select-String -Path secaudit\__init__.py -Pattern '__version__ = "([^"]+)"').Matches[0].Groups[1].Value
           $date = Get-Date -Format "dd-MMM-yyyy"
           gh release delete latest --yes --cleanup-tag 2>$null
-          gh release create latest dist\Security-Audit-Setup.exe Security-Audit-Windows.zip --title "Security Audit $ver - built $date" --notes "Security-Audit-Setup.exe installs it on this PC with a Start menu shortcut, an optional desktop icon and an uninstaller (Settings > Apps). Security-Audit-Windows.zip is the portable copy: unzip and run Security Audit.exe, or copy the folder to a USB stick to audit several PCs, and results collect in its Audit data folder."
+          gh release create latest dist\Security-Audit-Setup.exe dist\Security-Audit-Pentest-Setup.exe Security-Audit-Windows.zip --title "Security Audit $ver - built $date" --notes "Security-Audit-Setup.exe installs it on this PC with a Start menu shortcut, an optional desktop icon and an uninstaller (Settings > Apps). Security-Audit-Windows.zip is the portable copy: unzip and run Security Audit.exe, or copy the folder to a USB stick to audit several PCs, and results collect in its Audit data folder.`n`nSecurity-Audit-Pentest-Setup.exe is an optional add-on. Install it and open the app to get a Pentest tab that actively checks for weak setups on your network (open admin pages, old encryption, anonymous file access). It changes nothing, tries no passwords and breaks into nothing, and asks you to confirm you own or have permission for the network first. Uninstall it (Settings > Apps) to hide the tab again."

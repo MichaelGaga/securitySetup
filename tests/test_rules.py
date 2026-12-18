@@ -238,3 +238,38 @@ def test_known_holes_version_ranges():
     assert not affects(cve(criteria="cpe:2.3:a:thekelleys:dnsmasq:*:*:*", versionEndExcluding="2.78"), "thekelleys:dnsmasq", "2.78")
     assert affects(cve(criteria="cpe:2.3:a:x:y:*:*:*", versionEndExcluding="1.0.1"), "x:y", "1.0rc1")
     assert not affects(cve(criteria="cpe:2.3:a:x:y:*:*:*", versionEndExcluding="1.0rc1"), "x:y", "1.0.1")
+
+
+def test_pentest_findings():
+    pentest = {"tested": 1, "devices": [{
+        "ip": "192.168.1.70", "reachable": True,
+        "open_ports": [{"port": 23, "label": "Telnet", "new": False},
+                       {"port": 443, "label": "HTTPS", "new": True}],
+        "risky": [{"port": 23, "label": "Telnet remote login", "why": "plain text"},
+                  {"port": 3306, "label": "MySQL database", "why": "exposed"}],
+        "admin_open": [{"port": 443}],
+        "anon_ftp": True,
+        "tls": {"443": {"cert_expired": True, "self_signed": True, "old_tls": ["TLS 1.0"]}},
+        "reachable_holes": [{"name": "lighttpd", "version": "1.4.35"}],
+    }]}
+    k = kinds(rules.pentest_findings(pentest, {"192.168.1.70": "Front camera"}))
+    assert k["plaintext_service"] == "high"   # Telnet
+    assert k["exposed_database"] == "high"     # MySQL
+    assert k["exposed_admin"] == "medium"
+    assert k["anon_ftp"] == "high"
+    assert k["weak_tls"] == "high"             # expired cert bumps it to high
+    assert k["reachable_hole"] == "high"
+    # every finding names the device, not the bare IP
+    assert all("Front camera" in f["where"] for f in rules.pentest_findings(pentest, {"192.168.1.70": "Front camera"}))
+
+
+def test_pentest_enabled_toggle(monkeypatch, tmp_path):
+    from secaudit import paths
+    monkeypatch.delenv("SECAUDIT_PENTEST", raising=False)
+    monkeypatch.setenv("SECAUDIT_DATA", str(tmp_path))
+    assert paths.pentest_enabled() is False
+    monkeypatch.setenv("SECAUDIT_PENTEST", "1")
+    assert paths.pentest_enabled() is True
+    monkeypatch.delenv("SECAUDIT_PENTEST", raising=False)
+    (tmp_path / "pentest.enabled").write_text("x")
+    assert paths.pentest_enabled() is True

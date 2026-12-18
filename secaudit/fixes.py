@@ -214,4 +214,45 @@ FIXES = {
         steps=["Change the password for this email account, and anywhere the same password was used.",
                "Turn on 2-step sign-in (an app or text code) for the account.",
                "Use a password manager so every site gets its own password."]),
+    "exposed_admin": dict(
+        area="Network", effort="15 min",
+        why="A management or sign-in page on this device answers anyone on the network. If it still has its "
+            "default or a weak password, someone could take the device over.",
+        steps=["Open the device's page and sign in.",
+               "Set a long, unique admin password, and turn off remote or internet access to the page if it isn't needed.",
+               "If it's a router, camera or printer, check the maker's app or site for a firmware update too."]),
+    "anon_ftp": dict(
+        area="Network", effort="15 min",
+        why="This device's file service (FTP) lets anyone in with no password at all. Whatever it shares can be read, "
+            "and often written to, by anyone on the network.",
+        steps=["Sign in to the device and turn off anonymous or guest FTP access.",
+               "If file sharing is needed, require a password, or switch to a service that encrypts (SFTP).",
+               "Turn the FTP service off entirely if nothing uses it."]),
+    "plaintext_service": dict(
+        area="Network", effort="30 min",
+        why="This service sends everything, passwords included, as plain text that anyone on the network can read.",
+        steps=["Turn the service off if nothing needs it.",
+               "If it's needed, replace it with an encrypted version (for example SSH in place of Telnet).",
+               "Limit which devices can reach it."]),
+    "exposed_database": dict(
+        area="Network", effort="30 min",
+        why="A service that should stay private is reachable from the wider network. If it has no password, or a weak "
+            "one, its data can be read, changed or wiped.",
+        steps=["Set a strong password on the service and turn on its access controls.",
+               "Bind it to localhost or a trusted network only, so it isn't reachable from the whole LAN.",
+               "Turn it off if this device shouldn't be running it."]),
+    "weak_tls": dict(
+        area="Network", effort="30 min",
+        why="This device's secure pages use an outdated or untrustworthy certificate or protocol, so the lock in the "
+            "browser can't be relied on and the connection may be readable.",
+        steps=["Update the device's firmware or software, which usually brings newer, safe settings.",
+               "Replace an expired or self-signed certificate with a current one.",
+               "Turn off old TLS versions (1.0 and 1.1) in the device's settings if it offers the choice."]),
+    "reachable_hole": dict(
+        area="Network", effort="30 min to 1 hour",
+        why="A known security hole in this device's software isn't just listed, it's reachable right now from the "
+            "network, so it's the first thing worth closing.",
+        steps=["Update the software or firmware to a version that fixes the hole.",
+               "If no update exists yet, turn the service off or limit which devices can reach it.",
+               "Rescan afterwards to confirm the hole is closed."]),
 }

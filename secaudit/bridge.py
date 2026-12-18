@@ -17,8 +17,9 @@ from PySide6.QtWebEngineCore import QWebEnginePage
 from PySide6.QtWidgets import QFileDialog, QWidget
 
 from . import report, scanner, view
+from .collect import pentest
 from .dates import file_stamp
-from .paths import resource
+from .paths import pentest_enabled, resource
 from .store import Store
 
 
@@ -78,6 +79,31 @@ class Bridge(QObject):
         self._background("scan", lambda: scanner.run(client, self._say))
 
     @Slot()
+    def pentestConsent(self) -> None:
+        self.store.settings["pentest_consent"] = datetime.now().isoformat(timespec="seconds")
+        self.store.save_settings()
+        self.push()
+
+    @Slot()
+    def runPentest(self) -> None:
+        if not pentest_enabled():
+            self.toast.emit("The Pentest Pack isn't installed on this PC.")
+            return
+        if not self.store.settings.get("pentest_consent"):
+            self.toast.emit("Confirm you have permission to test this network first.")
+            return
+        scans = self.store.scans()
+        if not scans:
+            self.toast.emit("Run a scan first, so there are devices to test.")
+            return
+        devices = (scans[0].get("lan") or {}).get("devices") or []
+        if not devices:
+            self.toast.emit("The last scan found no other devices to test.")
+            return
+        self._say("Starting the active tests", 0.02)
+        self._background("pentest", lambda: pentest.run(devices, self._say))
+
+    @Slot()
     def checkOutside(self) -> None:
         if not self.store.scans():
             self.toast.emit("Run a scan first.")
@@ -116,6 +142,17 @@ class Bridge(QObject):
             n = len(result.get("ports") or []) if result.get("ports") is not None else None
             self.finished.emit("Couldn't reach the outside check. Try again in a minute." if n is None and not result.get("public_ip")
                                else f"Outside check done. {n or 0} open port{'s' if n != 1 else ''} seen from the internet.")
+        elif kind == "pentest":
+            newest = self.store.scans()[0]
+            newest["pentest"] = result
+            p = Path(newest.pop("_file"))
+            p.write_text(json.dumps(newest, indent=1, default=str), encoding="utf-8")
+            self.push()
+            m = self.model()
+            pt = m.get("pentest") or {}
+            self.finished.emit(f"Active tests done on {pt.get('tested', 0)} device"
+                               f"{'s' if pt.get('tested') != 1 else ''}. {pt.get('issues', 0)} thing"
+                               f"{'s' if pt.get('issues') != 1 else ''} to look at.")
         elif kind == "breaches":
             c = self.store.client()
             c["breaches"] = result

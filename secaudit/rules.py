@@ -812,6 +812,55 @@ def email_accounts(results: List[Dict]) -> (List[Dict], List[Dict]):
 
 
 # ------------------------------------------------------------------ score ---
+def pentest_findings(pentest: Optional[Dict], names: Optional[Dict[str, str]] = None) -> List[Dict[str, Any]]:
+    """Findings from the Pentest Pack's active checks. One list, tied to each device by its IP."""
+    names = names or {}
+    out: List[Dict[str, Any]] = []
+    for r in (pentest or {}).get("devices") or []:
+        ip = r.get("ip") or ""
+        dev = names.get(ip) or ip
+        where = f"Pentest · {dev} · {ip}"
+        plaintext = {23, 512, 513, 514}
+        for item in r.get("risky") or []:
+            port, label = item.get("port"), item.get("label") or ""
+            kind = "plaintext_service" if port in plaintext else "exposed_database"
+            out.append(_f(kind, "high", f"{label} is open to the network on {dev}", where,
+                          key=f"{ip}:{port}", device=dev, why=item.get("why") or ""))
+        for a in r.get("admin_open") or []:
+            out.append(_f("exposed_admin", "medium",
+                          f"A sign-in page on {dev} is open to the network", where,
+                          key=f"{ip}:admin:{a.get('port')}", device=dev))
+        if r.get("anon_ftp"):
+            out.append(_f("anon_ftp", "high", f"{dev} allows anonymous file access (FTP)", where,
+                          key=f"{ip}:anonftp", device=dev))
+        for port, tls in (r.get("tls") or {}).items():
+            bad = []
+            if tls.get("cert_expired"):
+                bad.append("an expired certificate")
+            if tls.get("self_signed"):
+                bad.append("a self-signed certificate")
+            if tls.get("old_tls"):
+                bad.append("outdated " + " and ".join(tls["old_tls"]))
+            if bad:
+                sev = "high" if tls.get("cert_expired") else "medium"
+                out.append(_f("weak_tls", sev, f"{dev}'s secure pages use {_join(bad)}", where,
+                              key=f"{ip}:tls:{port}", device=dev))
+        holes = r.get("reachable_holes") or []
+        if holes:
+            soft = _join([f"{h.get('name','')} {h.get('version','')}".strip() for h in holes[:3]])
+            out.append(_f("reachable_hole", "high",
+                          f"A known hole in {soft} on {dev} is reachable now", where,
+                          key=f"{ip}:reachable", device=dev))
+    return out
+
+
+def _join(parts: List[str]) -> str:
+    parts = [p for p in parts if p]
+    if len(parts) <= 1:
+        return parts[0] if parts else ""
+    return ", ".join(parts[:-1]) + " and " + parts[-1]
+
+
 def worst(sevs: List[Optional[str]]) -> Optional[str]:
     sevs = [s for s in sevs if s in SEV_ORDER]
     return min(sevs, key=SEV_ORDER.get) if sevs else None

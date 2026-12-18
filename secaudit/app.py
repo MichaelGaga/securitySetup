@@ -52,6 +52,22 @@ def selftest() -> int:
         lines.append(f"Scan took {time.time() - t0:.0f}s")
         lines += ["  " + s for s in steps[::4]]
         store.save_scan(scan)
+
+        # Pentest Pack: unlock it for the self-test and run the active checks on what the
+        # scan found, so the whole add-on (scan, findings, screen, report) gets exercised.
+        os.environ["SECAUDIT_PENTEST"] = "1"
+        try:
+            from .collect import pentest as _pentest
+            pt = _pentest.run((scan.get("lan") or {}).get("devices") or [], lambda text, frac: None, timeout=0.6)
+            scan["pentest"] = pt
+            store.save_scan(scan)
+            store.settings["pentest_consent"] = True
+            store.save_settings()
+            ports = sum(len(d.get("open_ports") or []) for d in pt["devices"])
+            lines.append(f"Pentest Pack: tested {pt['tested']} devices · {ports} open ports found")
+        except Exception as e:  # noqa: BLE001
+            lines.append(f"Pentest Pack failed: {e!r}")
+
         (out / "selftest-scan.json").write_text(json.dumps(scan, indent=1, default=str), encoding="utf-8")
 
         m = view.build(store)
@@ -133,7 +149,7 @@ def selftest() -> int:
         timer.stop()
         shots = out / "selftest-screens"
         shots.mkdir(exist_ok=True)
-        for p in ("overview", "devices", "network", "accounts", "findings", "reports"):
+        for p in ("overview", "devices", "network", "accounts", "findings", "pentest", "reports"):
             win.view.page().runJavaScript(f"guideOn=false;go('{p}')")
             wait(lambda: False, 2.5)  # let the animations finish
             win.view.grab().save(str(shots / f"{p}.png"))

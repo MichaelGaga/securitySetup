@@ -28,6 +28,26 @@ def installed() -> bool:
     return (app_dir() / "installed.txt").exists()
 
 
+def pentest_enabled() -> bool:
+    """True when the Pentest Pack is installed. The pack's installer leaves a marker file,
+    and the SECAUDIT_PENTEST environment variable unlocks it for a portable or dev copy."""
+    if os.environ.get("SECAUDIT_PENTEST", "").strip().lower() in ("1", "true", "yes", "on"):
+        return True
+    for folder in (app_dir(), data_dir_quiet()):
+        if folder and (folder / "pentest.enabled").exists():
+            return True
+    return False
+
+
+def data_dir_quiet():
+    """data_dir without creating anything, for a plain existence check."""
+    override = os.environ.get("SECAUDIT_DATA")
+    if override:
+        return Path(override)
+    base = os.environ.get("APPDATA")
+    return Path(base) / "Security Audit" if base else None
+
+
 def _writable(folder: Path) -> bool:
     try:
         folder.mkdir(parents=True, exist_ok=True)

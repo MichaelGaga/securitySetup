@@ -157,6 +157,30 @@ def _network(m: Dict) -> str:
     return "".join(out)
 
 
+def _pentest(m: Dict) -> str:
+    pt = m.get("pentest") or {}
+    rows = []
+    for r in pt.get("devices", []):
+        parts = []
+        if r.get("risky"):
+            parts.append(", ".join(f"{x['label']} open" for x in r["risky"]))
+        if r.get("admin_open"):
+            parts.append(f"{len(r['admin_open'])} open sign-in page{'s' if len(r['admin_open']) != 1 else ''}")
+        if r.get("anon_ftp"):
+            parts.append("anonymous FTP")
+        weak = [p for p, t in (r.get("tls") or {}).items() if t.get("old_tls") or t.get("self_signed") or t.get("cert_expired")]
+        if weak:
+            parts.append("weak secure page")
+        if r.get("reachable_holes"):
+            parts.append(f"{len(r['reachable_holes'])} reachable known hole{'s' if len(r['reachable_holes']) != 1 else ''}")
+        rows.append(f'<tr><td><b>{e(r.get("name"))}</b><div class="muted">{e(r.get("kind"))} · {e(r.get("ip"))}</div></td>'
+                    f'<td>{len(r.get("open_ports") or [])}</td><td>{e("; ".join(parts) or "nothing stood out")}</td></tr>')
+    return (f'<p class="muted">Active testing connects to each device and reads what it sends back. It changes nothing, '
+            f'tries no passwords, and fires no holes. Run with the owner\'s permission on {e(m.get("client") or "the network")}.</p>'
+            f"<table><tr><th>Device</th><th>Open ports</th><th>What the active test found</th></tr>{''.join(rows)}</table>"
+            "<p class='muted'>Every item above also appears in Findings, with how to fix it.</p>")
+
+
 def _accounts(m: Dict) -> str:
     rows = []
     for a in m["accounts"]:
@@ -208,8 +232,10 @@ def render(m: Dict[str, Any], kind: str = "full") -> str:
             parts += ["<h2>What to do next</h2>", _actions(m, 8)]
         else:
             parts += ["<h2>Top actions</h2>", _actions(m, 5),
-                      '<h2 class="pb">Devices</h2>', _devices(m), "<h2>Network</h2>", _network(m),
-                      "<h2>Accounts</h2>", _accounts(m), '<h2 class="pb">Findings and how to fix them</h2>', _finding_blocks(m),
+                      '<h2 class="pb">Devices</h2>', _devices(m), "<h2>Network</h2>", _network(m)]
+            if m.get("pentest"):
+                parts += ['<h2 class="pb">Active testing (Pentest Pack)</h2>', _pentest(m)]
+            parts += ["<h2>Accounts</h2>", _accounts(m), '<h2 class="pb">Findings and how to fix them</h2>', _finding_blocks(m),
                       '<div class="pb"></div>', _checklist(m),
                       '<h2>Sign-off</h2><p>Reviewed with the business owner.</p><div class="sign"><div>Auditor</div><div>Business owner</div><div>Date</div></div>']
     parts.append(_foot(m))

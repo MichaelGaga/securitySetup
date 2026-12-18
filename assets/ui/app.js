@@ -38,6 +38,7 @@ const ICONS = {
   smart: '<path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-4 10.5c.8.8 1 1.5 1 2.5h6c0-1 .2-1.7 1-2.5A6 6 0 0 0 12 3z"/>',
   unknown: '<circle cx="12" cy="12" r="9.5"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .8-1 1.5v.7M12 17h.01"/>',
   globe: '<circle cx="12" cy="12" r="9.5"/><path d="M2.5 12h19M12 2.5c2.8 3 2.8 16 0 19M12 2.5c-2.8 3-2.8 16 0 19"/>',
+  pentest: '<circle cx="12" cy="12" r="8.5"/><path d="M12 1v4M12 19v4M1 12h4M19 12h4"/><circle cx="12" cy="12" r="2"/>',
 };
 const KIND_ICON = {'Router': 'router', 'Phone or tablet': 'phone', 'Phone, tablet or laptop': 'phone', 'Windows PC': 'devices',
   'Windows laptop': 'laptop', 'Mac': 'laptop', 'This PC': 'devices', 'Printer': 'printer', 'Camera': 'camera',
@@ -46,7 +47,8 @@ const KIND_ICON = {'Router': 'router', 'Phone or tablet': 'phone', 'Phone, table
 const kindIcon = d => d.router ? (/hotspot/i.test(d.kind || '') ? (/windows/i.test(d.kind) ? 'laptop' : 'phone') : 'router') : KIND_ICON[d.kind] || (d.deep ? 'devices' : 'unknown');
 const icon = (k, size = 20, stroke = 'currentColor', w = 1.8) =>
   `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="${stroke}" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[k]}</svg>`;
-const PAGES = [['overview', 'Overview'], ['devices', 'Devices'], ['network', 'Network'], ['accounts', 'Accounts'], ['findings', 'Findings'], ['reports', 'Reports']];
+const PAGES = [['overview', 'Overview'], ['devices', 'Devices'], ['network', 'Network'], ['accounts', 'Accounts'], ['findings', 'Findings'], ['pentest', 'Pentest'], ['reports', 'Reports']];
+const navPages = () => PAGES.filter(([k]) => k !== 'pentest' || M.pentest_enabled);
 
 function logo() {
   const rows = ['1100000000000011', '1111000110001111', '0111111111111110', '0011111111111100', '0001110110111000',
@@ -115,14 +117,15 @@ function go(p, opts = {}) {
 function render() {
   if (!M) return;
   $('version').textContent = `Version ${M.version}`;
-  $('navs').innerHTML = PAGES.map(([k, label]) => {
+  if (page === 'pentest' && !M.pentest_enabled) page = 'overview';
+  $('navs').innerHTML = navPages().map(([k, label]) => {
     const n = k === 'findings' && M.has_scan ? `<span class="count mono">${M.score.open}</span>` : '';
     return `<button class="nav ${page === k ? 'on' : ''}" data-go="${k}" id="nav-${k}">${icon(k)}${label}${n}</button>`;
   }).join('');
   $('who').textContent = M.client.name || 'Nobody yet';
   $('whosub').textContent = M.client.name ? (M.has_scan ? `${plural(M.devices.length, 'device')} found` : 'Not scanned yet') : 'Press here to start';
   for (const [k] of PAGES) $(`p-${k}`).classList.toggle('on', k === page);
-  const fn = {overview: overview, devices: devices, network: network, accounts: accounts, findings: findings, reports: reports}[page];
+  const fn = {overview: overview, devices: devices, network: network, accounts: accounts, findings: findings, pentest: pentest, reports: reports}[page];
   $(`p-${page}`).innerHTML = fn();
 }
 
@@ -391,6 +394,50 @@ function findings() {
     `<div class="tabs">${tabs}</div><div class="split"><div class="list" style="border:1px solid var(--line)">${rows || '<div class="empty" style="border:0">Nothing here.</div>'}</div>${detail}</div>`;
 }
 
+/* ---------------------------------------------------------- pentest --- */
+const pentestBtn = (label) => `<button class="btn pri" data-act="pentest" ${scan ? 'disabled' : ''}>${scan ? 'Testing...' : (label || 'Run active tests')}</button>`;
+
+function pentest() {
+  if (!M.pentest_enabled) return crumb(6) + head('Pentest', 'The Pentest Pack isn\'t installed on this PC') +
+    '<div class="hint">Install the Pentest Pack from the repo\'s Latest release to unlock active testing.</div>';
+  if (!M.has_scan) return crumb(6) + head('Pentest', 'Active checks on the devices a scan finds · Run a scan first') + scanBox() + welcome();
+  if (!M.pentest_ok) return crumb(6) + head('Pentest', 'Active checks that go beyond the read-only scan') + `
+    <div class="welcome"><div class="mono label">Permission needed</div>
+      <h2 class="serif">Only test what you're allowed to</h2>
+      <p>The Pentest Pack actively connects to each device and reads what it sends back. It never breaks in, changes anything, floods anything or tries passwords, but it does knock on every door. Run it only on a network and devices you own, or have written permission from the owner to test.</p>
+      <p>Testing someone else's network without permission can be against the law.</p>
+      <div class="actions"><button class="btn pri" data-act="pentestConsent">I own or have permission for this network</button></div></div>`;
+  const pt = M.pentest;
+  if (!pt) return crumb(6) + head('Pentest', 'Active checks on the devices from your last scan') + scanBox() + `
+    <div class="welcome"><div class="mono label">Ready</div>
+      <h2 class="serif">Run the active tests</h2>
+      <p>This knocks on every port of each device found in your last scan, reads what each service says, and checks for open sign-in pages, anonymous file access, outdated secure pages and known holes that are actually reachable. Nothing is changed and no password is tried.</p>
+      <div class="actions">${pentestBtn()}</div></div>`;
+
+  const line = (title, sub, toneC) => `<div class="s"><div><b class="${toneC || ''}">${esc(title)}</b></div>${sub ? `<div class="sub">${esc(sub)}</div>` : ''}</div>`;
+  const card = r => {
+    const ports = (r.open_ports || []).length
+      ? `<div class="pills ports">${r.open_ports.map(p => `<span class="${p.new ? 'new' : ''}" title="${esc(p.label)}">${p.port}${p.new ? ' · new' : ''}</span>`).join('')}</div>`
+      : '<div class="hint">No open ports answered.</div>';
+    const issues = [
+      ...(r.risky || []).map(x => line(`${x.label} is open (port ${x.port})`, x.why, 't-bad')),
+      ...(r.admin_open || []).map(x => line(`Open sign-in page on port ${x.port}`, [x.title, x.server].filter(Boolean).join(' · ') || 'A login page answered on the network', 't-warn')),
+      ...(r.anon_ftp ? [line('Anonymous file access (FTP) is open', 'Anyone can connect with no password', 't-bad')] : []),
+      ...Object.entries(r.tls || {}).flatMap(([p, t]) => {
+        const bad = []; if (t.cert_expired) bad.push('expired certificate'); if (t.self_signed) bad.push('self-signed certificate'); if (t.old_tls) bad.push('old ' + t.old_tls.join(' & '));
+        return bad.length ? [line(`Weak secure page on port ${p}`, bad.join(', '), 't-warn')] : [];
+      }),
+      ...(r.reachable_holes || []).map(h => line(`${h.name} ${h.version} hole is reachable now`, 'A known hole in this software is open on the network', 't-bad')),
+    ];
+    return `<section class="card rise"><div class="card-head"><div><div class="mono label">${esc(r.kind)}</div><h3 class="serif">${esc(r.name)}</h3></div><span class="mono t-link">${esc(r.ip)}</span></div>
+      <div class="mono label">Open ports (${(r.open_ports || []).length})</div>${ports}
+      ${issues.length ? `<div class="mono label">What the active test found</div><div class="svc">${issues.join('')}</div>` : '<div class="hint t-good">Nothing stood out on the active test.</div>'}
+      ${Object.keys(r.banners || {}).length ? `<div class="mono label">Service banners</div><div class="svc">${Object.entries(r.banners).map(([p, b]) => `<div class="s"><div><b>Port ${p}</b></div><div class="sub">${esc(b)}</div></div>`).join('')}</div>` : ''}</section>`;
+  };
+  return crumb(6) + head('Pentest', `${plural(pt.tested, 'device')} actively tested · ${pt.issues} thing${pt.issues === 1 ? '' : 's'} to look at · ${esc(pt.checked_at)}`,
+    pentestBtn('Run again')) + scanBox() + `<div class="plist">${pt.devices.map(card).join('')}</div>`;
+}
+
 /* ---------------------------------------------------------- reports --- */
 const CHECKLIST = [
   ['router_password', 'Router admin password changed from the factory one', 'Sign in to the router and check it isn\'t the one printed on its sticker.'],
@@ -543,6 +590,8 @@ document.addEventListener('click', (e) => {
   if (d.switch) { closeModal(); return api.switchClient(d.switch); }
   switch (d.act) {
     case 'scan': justDone = ''; return api.runScan();
+    case 'pentest': justDone = ''; return api.runPentest();
+    case 'pentestConsent': return api.pentestConsent();
     case 'outside': return api.checkOutside();
     case 'breaches': if (!(M.client.emails || []).length) return openModal('client'); return api.checkBreaches();
     case 'client': return openModal('client');
