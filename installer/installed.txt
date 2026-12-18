@@ -1,0 +1,2 @@
+This copy of Security Audit was put here by its installer.
+Its audit results are kept in %APPDATA%\Security Audit, so they stay after an uninstall or an upgrade.

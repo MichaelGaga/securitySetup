@@ -160,3 +160,16 @@ def test_hotspot_told_apart_from_router():
     assert rules.hotspot({"router": True, "ports": [53], "vendor": "Samsung Electronics"}, "10.66.1.0/24") == "Android phone hotspot"
     assert rules.hotspot({"router": True, "ports": [53], "mac": "4E:00:00:00:00:01"}, "192.168.5.0/24") == "Phone hotspot"
     assert rules.hotspot({"router": True, "ports": [80, 443], "mac": "F0:9F:C2:11:22:01"}, "192.168.20.0/24") == ""
+
+
+def test_installed_copy_keeps_data_in_appdata(tmp_path, monkeypatch):
+    import sys
+    from secaudit import paths
+    monkeypatch.delenv("SECAUDIT_DATA", raising=False)
+    monkeypatch.setenv("APPDATA", str(tmp_path / "roaming"))
+    monkeypatch.setattr(paths, "app_dir", lambda: tmp_path / "app")
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    (tmp_path / "app").mkdir()
+    assert paths.data_dir() == tmp_path / "app" / "Audit data"   # portable copy
+    (tmp_path / "app" / "installed.txt").write_text("x")
+    assert paths.data_dir() == tmp_path / "roaming" / "Security Audit"   # installed copy

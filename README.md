@@ -2,7 +2,9 @@
 
 A Windows app that checks a PC, the network it's on, and a business's email and accounts, then gives a score, plain-English fixes and a client-ready PDF report.
 
-**Download:** [Latest release](https://github.com/MichaelGaga/securitySetup/releases/tag/latest). Unzip, then run `Security Audit.exe`.
+**Download:** [Latest release](https://github.com/MichaelGaga/securitySetup/releases/tag/latest).
+- `Security-Audit-Setup.exe` installs it with a Start menu shortcut, an optional desktop icon and an uninstaller. It asks whether to install for just you (no admin password) or everyone on the PC.
+- `Security-Audit-Windows.zip` is the portable copy. Unzip, then run `Security Audit.exe`.
 
 ## What it checks
 - **This PC:** Windows version and support, updates, antivirus, firewall, disk encryption (BitLocker), screen lock, UAC, remote desktop, SMB1, Secure Boot, open ports.
@@ -13,7 +15,7 @@ A Windows app that checks a PC, the network it's on, and a business's email and 
 It only reads. It never changes a setting, never tries passwords and never attacks anything. Only scan networks you own or have permission to check.
 
 ## Several PCs
-Copy the whole folder to a USB stick and run it on each PC. Results collect in the stick's `Audit data` folder, and each PC shows up as a device.
+Use the portable zip for this. Copy the whole folder to a USB stick and run it on each PC. Results collect in the stick's `Audit data` folder, and each PC shows up as a device.
 
 ## Building
-Every push to `main` builds the exe on GitHub, self-tests it with a real scan, and replaces the Latest release. To build on your own PC, run `Build EXE.bat`.
+Every push to `main` builds the exe on GitHub, self-tests it with a real scan, and replaces the Latest release. To build on your own PC, run `Build EXE.bat`. The installer recipe is `installer/SecurityAudit.iss` (Inno Setup 6). An installed copy keeps its results in `%APPDATA%\Security Audit`.
