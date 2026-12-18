@@ -88,12 +88,62 @@ def _score(cve: Dict) -> float:
     return 0.0
 
 
-def summarise(nvd_json: Dict) -> Dict:
+def _vkey(v: str):
+    """A version as something that sorts properly: 7.4p1 -> (7, 4, 'p', 1)."""
+    return tuple(int(x) if x.isdigit() else x for x in re.findall(r"\d+|[a-z]+", (v or "").lower()))
+
+
+def _less(a, b) -> bool:
+    for x, y in zip(a, b):
+        if x == y:
+            continue
+        if isinstance(x, int) and isinstance(y, int):
+            return x < y
+        if isinstance(x, int) != isinstance(y, int):
+            return isinstance(x, str)  # 1.0rc1 comes before 1.0.1
+        return str(x) < str(y)
+    return len(a) < len(b)
+
+
+def affects(cve: Dict, product: str, version: str) -> bool:
+    """True when the CVE's own list of affected versions includes this one.
+
+    NIST's search also returns entries that name the product with no version at all,
+    which are mostly very old or badly filled in. Those are left out."""
+    v = _vkey(version)
+    for conf in cve.get("configurations") or []:
+        for node in conf.get("nodes") or []:
+            for m in node.get("cpeMatch") or []:
+                parts = (m.get("criteria") or "").split(":")
+                if not m.get("vulnerable") or len(parts) < 6 or ":".join(parts[3:5]) != product:
+                    continue
+                exact = parts[5]
+                lo_in, lo_ex = m.get("versionStartIncluding"), m.get("versionStartExcluding")
+                hi_in, hi_ex = m.get("versionEndIncluding"), m.get("versionEndExcluding")
+                if exact not in ("*", "-", ""):
+                    if _vkey(exact) == v[:len(_vkey(exact))] and not (lo_in or lo_ex or hi_in or hi_ex):
+                        return True
+                    continue
+                if not (lo_in or lo_ex or hi_in or hi_ex):
+                    continue
+                if lo_in and _less(v, _vkey(lo_in)) or lo_ex and not _less(_vkey(lo_ex), v):
+                    continue
+                if hi_in and _less(_vkey(hi_in), v) or hi_ex and not _less(v, _vkey(hi_ex)):
+                    continue
+                return True
+    return False
+
+
+def summarise(nvd_json: Dict, cpe: str = "") -> Dict:
     """NIST's answer, boiled down: how many holes, the worst, and any used in real attacks."""
+    parts = cpe.split(":")
+    product, version = (":".join(parts[3:5]), parts[5]) if len(parts) >= 6 else ("", "")
     holes = []
     for v in nvd_json.get("vulnerabilities") or []:
         c = v.get("cve") or {}
         if (c.get("vulnStatus") or "").lower() == "rejected":
+            continue
+        if product and not affects(c, product, version):
             continue
         text = next((x.get("value") for x in c.get("descriptions") or [] if x.get("lang") == "en"), "")
         holes.append({"id": c.get("id", ""), "score": _score(c), "exploited": bool(c.get("cisaExploitAdd")),
@@ -154,7 +204,8 @@ def lookup(cpes: str, session=None) -> Optional[Dict]:
         if answer is None:
             return None
         for v in answer.get("vulnerabilities") or []:
-            merged.setdefault((v.get("cve") or {}).get("id", ""), v)
+            if affects(v.get("cve") or {}, ":".join(cpe.split(":")[3:5]), cpe.split(":")[5]):
+                merged.setdefault((v.get("cve") or {}).get("id", ""), v)
     return summarise({"vulnerabilities": list(merged.values())})
 
 

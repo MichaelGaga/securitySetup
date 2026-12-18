@@ -221,3 +221,20 @@ def test_known_holes_and_old_name_lookups():
     assert any(f["kind"] == "old_name_lookup" for f in rules.analyse_pc(pcfacts)["findings"])
     pcfacts["name_lookup"] = {"llmnr_policy": 0, "netbios": [{"option": 2}]}
     assert not any(f["kind"] == "old_name_lookup" for f in rules.analyse_pc(pcfacts)["findings"])
+
+
+def test_known_holes_version_ranges():
+    from secaudit.collect.vulns import affects
+    cve = lambda **m: {"configurations": [{"nodes": [{"cpeMatch": [{"vulnerable": True, **m}]}]}]}  # noqa: E731
+    ssh = "openbsd:openssh"
+    assert affects(cve(criteria="cpe:2.3:a:openbsd:openssh:*:*:*", versionEndExcluding="9.3p2"), ssh, "7.4")
+    assert not affects(cve(criteria="cpe:2.3:a:openbsd:openssh:*:*:*", versionEndExcluding="7.4"), ssh, "7.4")
+    assert affects(cve(criteria="cpe:2.3:a:openbsd:openssh:*:*:*", versionStartIncluding="7.0", versionEndIncluding="7.4"), ssh, "7.4")
+    assert not affects(cve(criteria="cpe:2.3:a:openbsd:openssh:*:*:*", versionStartIncluding="8.5"), ssh, "7.4")
+    assert affects(cve(criteria="cpe:2.3:a:openbsd:openssh:7.4:p1:*"), ssh, "7.4")
+    assert not affects(cve(criteria="cpe:2.3:a:openbsd:openssh:2.1:*:*"), ssh, "7.4")
+    assert not affects(cve(criteria="cpe:2.3:a:openbsd:openssh:*:*:*"), ssh, "7.4")  # no version given at all
+    assert affects(cve(criteria="cpe:2.3:a:thekelleys:dnsmasq:*:*:*", versionEndExcluding="2.83"), "thekelleys:dnsmasq", "2.78")
+    assert not affects(cve(criteria="cpe:2.3:a:thekelleys:dnsmasq:*:*:*", versionEndExcluding="2.78"), "thekelleys:dnsmasq", "2.78")
+    assert affects(cve(criteria="cpe:2.3:a:x:y:*:*:*", versionEndExcluding="1.0.1"), "x:y", "1.0rc1")
+    assert not affects(cve(criteria="cpe:2.3:a:x:y:*:*:*", versionEndExcluding="1.0rc1"), "x:y", "1.0.1")
