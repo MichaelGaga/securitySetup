@@ -149,7 +149,7 @@ def selftest() -> int:
         timer.stop()
         shots = out / "selftest-screens"
         shots.mkdir(exist_ok=True)
-        for p in ("overview", "devices", "network", "accounts", "findings", "pentest", "reports"):
+        for p in ("overview", "devices", "network", "accounts", "findings", "threats", "pentest", "reports"):
             win.view.page().runJavaScript(f"guideOn=false;go('{p}')")
             wait(lambda: False, 2.5)  # let the animations finish
             win.view.grab().save(str(shots / f"{p}.png"))

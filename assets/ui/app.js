@@ -38,6 +38,7 @@ const ICONS = {
   smart: '<path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-4 10.5c.8.8 1 1.5 1 2.5h6c0-1 .2-1.7 1-2.5A6 6 0 0 0 12 3z"/>',
   unknown: '<circle cx="12" cy="12" r="9.5"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .8-1 1.5v.7M12 17h.01"/>',
   globe: '<circle cx="12" cy="12" r="9.5"/><path d="M2.5 12h19M12 2.5c2.8 3 2.8 16 0 19M12 2.5c-2.8 3-2.8 16 0 19"/>',
+  threats: '<path d="M12 2 3 6v6c0 5 6 9 9 10 3-1 9-5 9-10V6zM12 7v6m0 3v1"/>',
   pentest: '<circle cx="12" cy="12" r="8.5"/><path d="M12 1v4M12 19v4M1 12h4M19 12h4"/><circle cx="12" cy="12" r="2"/>',
 };
 const KIND_ICON = {'Router': 'router', 'Phone or tablet': 'phone', 'Phone, tablet or laptop': 'phone', 'Windows PC': 'devices',
@@ -47,7 +48,7 @@ const KIND_ICON = {'Router': 'router', 'Phone or tablet': 'phone', 'Phone, table
 const kindIcon = d => d.router ? (/hotspot/i.test(d.kind || '') ? (/windows/i.test(d.kind) ? 'laptop' : 'phone') : 'router') : KIND_ICON[d.kind] || (d.deep ? 'devices' : 'unknown');
 const icon = (k, size = 20, stroke = 'currentColor', w = 1.8) =>
   `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="${stroke}" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[k]}</svg>`;
-const PAGES = [['overview', 'Overview'], ['devices', 'Devices'], ['network', 'Network'], ['accounts', 'Accounts'], ['findings', 'Findings'], ['pentest', 'Pentest'], ['reports', 'Reports']];
+const PAGES = [['overview', 'Overview'], ['devices', 'Devices'], ['network', 'Network'], ['accounts', 'Accounts'], ['findings', 'Findings'], ['threats', 'Threat Detection'], ['pentest', 'Pentest'], ['reports', 'Reports']];
 const navPages = () => PAGES.filter(([k]) => k !== 'pentest' || M.pentest_enabled);
 
 function logo() {
@@ -125,7 +126,7 @@ function render() {
   $('who').textContent = M.client.name || 'Nobody yet';
   $('whosub').textContent = M.client.name ? (M.has_scan ? `${plural(M.devices.length, 'device')} found` : 'Not scanned yet') : 'Press here to start';
   for (const [k] of PAGES) $(`p-${k}`).classList.toggle('on', k === page);
-  const fn = {overview: overview, devices: devices, network: network, accounts: accounts, findings: findings, pentest: pentest, reports: reports}[page];
+  const fn = {overview: overview, devices: devices, network: network, accounts: accounts, findings: findings, threats: threats, pentest: pentest, reports: reports}[page];
   $(`p-${page}`).innerHTML = fn();
 }
 
@@ -394,21 +395,39 @@ function findings() {
     `<div class="tabs">${tabs}</div><div class="split"><div class="list" style="border:1px solid var(--line)">${rows || '<div class="empty" style="border:0">Nothing here.</div>'}</div>${detail}</div>`;
 }
 
+function threats() {
+  const intro = crumb(6) + head('Threat Detection',
+    'A snapshot of each scanned PC. A match needs review. Short-lived or hidden activity can be missed.',
+    M.has_scan ? scanBtn() : '') + scanBox();
+  if (!M.has_scan) return intro + welcome();
+  const cards = M.devices.filter(d => d.deep).map(d => {
+    const rows = (d.threats || []).map(c => {
+      const f = c.finding && M.findings.find(x => x.id === c.finding);
+      const link = f ? `<button class="link" data-finding="${esc(f.id)}">${f.fixed ? 'Fixed' : 'Review steps'}</button>` : '';
+      return `<div class="c"><span>${esc(c.label)}</span><div><b class="${tone(c.tone)}">${esc(c.value)}</b> ${link}</div></div>`;
+    }).join('');
+    return `<section class="card rise"><div class="card-head"><h2 class="serif">${esc(d.name)}</h2>
+      <span class="mono label">${esc(d.checked_at)}</span></div>
+      <div class="checks threat-list">${rows || '<p>Run a new scan on this PC to check for threats.</p>'}</div></section>`;
+  }).join('');
+  return intro + `<div class="plist">${cards}</div>`;
+}
+
 /* ---------------------------------------------------------- pentest --- */
 const pentestBtn = (label) => `<button class="btn pri" data-act="pentest" ${scan ? 'disabled' : ''}>${scan ? 'Testing...' : (label || 'Run active tests')}</button>`;
 
 function pentest() {
-  if (!M.pentest_enabled) return crumb(6) + head('Pentest', 'The Pentest Pack isn\'t installed on this PC') +
+  if (!M.pentest_enabled) return crumb(7) + head('Pentest', 'The Pentest Pack isn\'t installed on this PC') +
     '<div class="hint">Install the Pentest Pack from the repo\'s Latest release to unlock active testing.</div>';
-  if (!M.has_scan) return crumb(6) + head('Pentest', 'Active checks on the devices a scan finds · Run a scan first') + scanBox() + welcome();
-  if (!M.pentest_ok) return crumb(6) + head('Pentest', 'Active checks that go beyond the read-only scan') + `
+  if (!M.has_scan) return crumb(7) + head('Pentest', 'Active checks on the devices a scan finds · Run a scan first') + scanBox() + welcome();
+  if (!M.pentest_ok) return crumb(7) + head('Pentest', 'Active checks that go beyond the read-only scan') + `
     <div class="welcome"><div class="mono label">Permission needed</div>
       <h2 class="serif">Only test what you're allowed to</h2>
       <p>The Pentest Pack actively connects to each device and reads what it sends back. It never breaks in, changes anything, floods anything or tries passwords, but it does knock on every door. Run it only on a network and devices you own, or have written permission from the owner to test.</p>
       <p>Testing someone else's network without permission can be against the law.</p>
       <div class="actions"><button class="btn pri" data-act="pentestConsent">I own or have permission for this network</button></div></div>`;
   const pt = M.pentest;
-  if (!pt) return crumb(6) + head('Pentest', 'Active checks on the devices from your last scan') + scanBox() + `
+  if (!pt) return crumb(7) + head('Pentest', 'Active checks on the devices from your last scan') + scanBox() + `
     <div class="welcome"><div class="mono label">Ready</div>
       <h2 class="serif">Run the active tests</h2>
       <p>This knocks on every port of each device found in your last scan, reads what each service says, and checks for open sign-in pages, anonymous file access, outdated secure pages and known holes that are actually reachable. Nothing is changed and no password is tried.</p>
@@ -434,7 +453,7 @@ function pentest() {
       ${issues.length ? `<div class="mono label">What the active test found</div><div class="svc">${issues.join('')}</div>` : '<div class="hint t-good">Nothing stood out on the active test.</div>'}
       ${Object.keys(r.banners || {}).length ? `<div class="mono label">Service banners</div><div class="svc">${Object.entries(r.banners).map(([p, b]) => `<div class="s"><div><b>Port ${p}</b></div><div class="sub">${esc(b)}</div></div>`).join('')}</div>` : ''}</section>`;
   };
-  return crumb(6) + head('Pentest', `${plural(pt.tested, 'device')} actively tested · ${pt.issues} thing${pt.issues === 1 ? '' : 's'} to look at · ${esc(pt.checked_at)}`,
+  return crumb(7) + head('Pentest', `${plural(pt.tested, 'device')} actively tested · ${pt.issues} thing${pt.issues === 1 ? '' : 's'} to look at · ${esc(pt.checked_at)}`,
     pentestBtn('Run again')) + scanBox() + `<div class="plist">${pt.devices.map(card).join('')}</div>`;
 }
 
@@ -455,7 +474,7 @@ const CHECKLIST = [
 function reports() {
   const kinds = [['full', 'Full technical report'], ['summary', 'Client summary'], ['checklist', 'Checklist']];
   const tabs = kinds.map(([k, l]) => `<button class="tab ${sel.report === k ? 'on' : ''}" data-report="${k}">${l}</button>`).join('');
-  if (!M.has_scan) return crumb(6) + head('Reports', 'Client-ready audit summaries · Run a scan first') + scanBox() + welcome();
+  if (!M.has_scan) return crumb(M.pentest_enabled ? 8 : 7) + head('Reports', 'Client-ready audit summaries · Run a scan first') + scanBox() + welcome();
   const s = M.score;
   const hist = M.history.map((h, i) => `<div class="ritem ${i === 0 ? 'sel' : ''}" style="animation-delay:${i * 50}ms"><b>${i === 0 ? 'Latest scan' : 'Earlier scan'}</b><div>${esc(h.date)} · Score ${h.score}${M.pcs.length > 1 ? ' · ' + esc(h.computer) : ''}</div></div>`).join('');
   const inReport = M.findings.filter(f => !f.fixed && f.in_report);
@@ -478,7 +497,7 @@ function reports() {
       <h4 class="serif">Top actions</h4>${top.map((f, i) => `<div class="act"><span>${String(i + 1).padStart(2, '0')}</span><span>${esc(f.title)}</span>${chip(f.sev)}</div>`).join('') || '<div class="why">Nothing open.</div>'}
       ${sel.report === 'full' ? `<h4 class="serif">Inside the full report</h4><div class="why">Devices (${M.devices.length}) · Network and Wi-Fi · Open ports · Accounts (${M.accounts.length}) · Email domain · Every finding with fix steps · Checklist · Sign-off page</div>` : ''}`;
   }
-  return crumb(6) + head('Reports', 'Client-ready audit summaries · Export saves a PDF and opens it',
+  return crumb(M.pentest_enabled ? 8 : 7) + head('Reports', 'Client-ready audit summaries · Export saves a PDF and opens it',
     `<button class="btn" data-act="reportsFolder">Open reports folder</button><button class="btn pri" data-act="pdf" id="pdfBtn">Export PDF</button>`) +
     `<div class="tabs">${tabs}</div><div class="split"><div class="rlist">${hist}</div><div class="preview" key="${sel.report}">${body}</div></div>`;
 }

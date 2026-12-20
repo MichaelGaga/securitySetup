@@ -9,7 +9,7 @@ from datetime import datetime
 from typing import Any, Callable, Dict, List, Optional
 
 from . import __version__
-from .collect import internet, lan, listen, local, updates, vulns
+from .collect import activity, internet, lan, listen, local, threats, updates, vulns
 from .ps import as_list
 
 Progress = Callable[[str, float], None]
@@ -75,7 +75,10 @@ def run(client: Dict[str, Any], progress: Progress = lambda *_: None,
     progress("Reading this PC's security settings", 0.02)
     pool = ThreadPoolExecutor(max_workers=2)
     pending = pool.submit(updates.collect) if do_updates else None
+    background_checks = pool.submit(threats.collect)
     facts = local.collect()
+    progress("Checking running programs for mining and database collection", 0.21)
+    facts["activity"] = activity.collect()
     progress("Reading this PC's security settings", 0.25)
 
     net = _primary_net(facts)
@@ -129,6 +132,11 @@ def run(client: Dict[str, Any], progress: Progress = lambda *_: None,
             facts["pending_updates"] = pending.result(timeout=240)
         except Exception:  # noqa: BLE001 - slow or unavailable: just leave it out
             facts["pending_updates"] = None
+    progress("Finishing Threat Detection checks", 0.96)
+    try:
+        facts["threats"] = background_checks.result()
+    except Exception:
+        facts["threats"] = {}
     pool.shutdown(wait=False)
     progress("Working out the score", 0.98)
     return {

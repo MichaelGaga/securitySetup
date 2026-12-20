@@ -7,6 +7,7 @@ import math
 from datetime import date, datetime
 from typing import Any, Dict, List, Optional
 
+from .collect.activity import SIGNALS
 from .dates import ago_text, days_ago, nice_date
 from .fixes import FIXES
 from .ps import as_list
@@ -179,6 +180,78 @@ def screen_lock(facts: Dict):
     return "Not set", "warn", True
 
 
+def threat_checks(facts: Dict, pc: str):
+    rows, alerts = [], []
+    snapshot = facts.get("activity")
+    extra = facts.get("threats") or {}
+
+    def row(label, value, kind="", title="", detail="", severity="medium"):
+        alert_id = ""
+        if title:
+            alert = _f(kind, severity, title, f"Threat Detection \u00b7 {pc}", key=pc, device=pc,
+                       why=f"{detail}. {FIXES[kind]['why']}")
+            alerts.append(alert)
+            alert_id = alert["id"]
+        rows.append({"label": label, "value": value, "finding": alert_id,
+                     "tone": "warn" if title else "muted"})
+
+    def brief(items):
+        return ", ".join(items[:3]) + (f" and {len(items) - 3} more" if len(items) > 3 else "")
+
+    if "activity" in facts:
+        for kind, label, title in (
+            ("mining", "Cryptomining", "Possible cryptocurrency miner running"),
+            ("harvesting", "Database collection", "Review possible database collection"),
+            ("stealer", "Information stealers", "Review copying of browser sign-in files"),
+            ("ransomware", "Ransomware indicators", "Check removal of Windows recovery copies"),
+        ):
+            if not snapshot or (kind in ("stealer", "ransomware") and "threats" not in facts):
+                row(label, "Can't check" if not snapshot else "Rescan to check")
+                continue
+            evidence = []
+            for hit in snapshot["hits"]:
+                category, reason = SIGNALS.get(hit.get("code"), (None, None))
+                if category == kind:
+                    evidence.append(f"{reason} (PID {hit['process_id']})")
+            value = "Review matches" if evidence else "No matches seen"
+            if snapshot["hidden"]:
+                value += f" ({snapshot['hidden']} command lines unavailable)"
+            row(label, value, kind, title if evidence else "", "At scan time Windows showed " + brief(evidence),
+                "high" if kind == "ransomware" else "medium")
+
+    if "threats" in facts:
+        for kind, label in (("startup", "Startup programs"), ("tasks", "Scheduled tasks"),
+                            ("connections", "Possible outbound connections"),
+                            ("cpu", "High CPU use (80% or more)"), ("gpu", "High GPU engine use (90% or more)")):
+            hits = extra.get(kind)
+            if hits is None:
+                row(label, "Can't check")
+            elif not hits:
+                row(label, "No matches seen")
+            elif kind in ("cpu", "gpu"):
+                row(label, "Busy at scan time \u00b7 " + brief([f"PID {x}" for x in sorted(set(hits))]))
+            else:
+                names = [f"PID {x}" if kind == "connections" else str(x)[:100] for x in sorted(set(hits))]
+                row(label, "Review " + brief(names), kind, "Review " + label.lower(),
+                    "Observed at scan time - " + brief(names))
+
+        history = extra.get("defender")
+        label = "Microsoft Defender history"
+        if history is None:
+            row(label, "Can't check")
+        else:
+            active = [x for x in history if x.startswith("active_")]
+            value = f"{len(active)} active, {len(history) - len(active)} inactive"
+            for family, name in (("ransom", "ransomware"), ("stealer", "information theft")):
+                if "active_" + family in active:
+                    value += f" (active {name})"
+                elif "past_" + family in history:
+                    value += f" (past {name})"
+            row(label, value, "defender", "Microsoft Defender reports active threats" if active else "",
+                value, "high")
+    return rows, alerts
+
+
 def analyse_pc(facts: Dict, today: Optional[date] = None) -> Dict[str, Any]:
     """This PC's device row, its local accounts, and its findings."""
     today = today or date.today()
@@ -226,6 +299,10 @@ def analyse_pc(facts: Dict, today: Optional[date] = None) -> Dict[str, Any]:
     elif av_problem == "outdated":
         findings.append(_f("av_outdated", "medium", "Antivirus threat list is out of date", f"Devices · {pc}", key=pc, device=pc))
     checks.append({"label": "Antivirus", "value": av_text, "tone": av_tone})
+
+    threat_rows, alerts = threat_checks(facts, pc)
+    findings.extend(alerts)
+    checks.extend(threat_rows)
 
     fw_text, fw_tone, fw_off = firewall(facts)
     if fw_off:
@@ -329,7 +406,7 @@ def analyse_pc(facts: Dict, today: Optional[date] = None) -> Dict[str, Any]:
         "ip": net.get("ipv4") or "", "mac": (net.get("mac") or "").replace("-", ":"),
         "os": os_name, "os_note": os_note if os_note != "Supported" else upd_text, "os_tone": os_tone if os_tone != "good" else upd_tone,
         "av": av_text, "av_tone": av_tone, "enc": enc_text, "enc_tone": enc_tone, "fw": fw_text, "fw_tone": fw_tone,
-        "status": sev or "good", "checks": checks, "listening": listening,
+        "status": sev or "good", "checks": checks, "threats": threat_rows, "listening": listening,
         "used_by": (hw.get("user") or "").split("\\")[-1], "model": " ".join(x for x in (hw.get("maker"), hw.get("model")) if x),
         "last_seen": "Scanned here", "deep": True,
     }

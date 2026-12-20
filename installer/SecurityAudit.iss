@@ -1,9 +1,9 @@
 ; Windows installer for Security Audit, built with Inno Setup 6.
 ; GitHub builds it on every push (see .github/workflows/build.yml). To build it yourself,
-; build the exe first, then run:  iscc /DAppVersion=1.0.0 installer\SecurityAudit.iss
+; build the exe first, then run:  iscc /DAppVersion=1.1.0 installer\SecurityAudit.iss
 
 #ifndef AppVersion
-  #define AppVersion "1.0.0"
+  #define AppVersion "1.1.0"
 #endif
 
 [Setup]

@@ -137,6 +137,20 @@ def _devices(m: Dict) -> str:
     return f"<table><tr><th>Device</th><th>OS and updates</th><th>Antivirus</th><th>Encryption</th><th>Firewall</th><th>Status</th></tr>{rows}</table>"
 
 
+def _threats(m: Dict) -> str:
+    included = {f["id"] for f in m["findings"] if f.get("in_report", True)}
+    out = ["<h2>Threat Detection</h2><p>These checks capture a moment in time. "
+           "A match needs review. Hidden or short-lived activity can be missed.</p>"]
+    for d in m["devices"]:
+        if not d.get("deep"):
+            continue
+        out.append(f'<h3>{e(d["name"])} &middot; {e(d.get("checked_at"))}</h3>')
+        rows = [f'<tr><td>{e(c["label"])}</td><td>{e(c["value"])}</td></tr>'
+                for c in d.get("threats", []) if not c["finding"] or c["finding"] in included]
+        out.append("<table>" + "".join(rows) + "</table>" if rows else "<p>No results included.</p>")
+    return "".join(out)
+
+
 def _network(m: Dict) -> str:
     n = m.get("network") or {}
     out = [f'<p class="muted">Network {e(n.get("range") or "unknown")} · Public address {e(n.get("public_ip") or "not found")}</p>']
@@ -214,7 +228,7 @@ def _checklist(m: Dict) -> str:
 
 
 def _foot(m: Dict) -> str:
-    return (f'<div class="foot">This audit only read settings and looked at what was reachable. Nothing was changed, and no passwords were tried. '
+    return (f'<div class="foot">This audit read settings, checked local activity and looked at what was reachable. Nothing was changed, and no passwords were tried. '
             f'Results reflect {e(m["scanned_date"])}. Security Audit {e(m["version"])}.</div>')
 
 
@@ -232,7 +246,7 @@ def render(m: Dict[str, Any], kind: str = "full") -> str:
             parts += ["<h2>What to do next</h2>", _actions(m, 8)]
         else:
             parts += ["<h2>Top actions</h2>", _actions(m, 5),
-                      '<h2 class="pb">Devices</h2>', _devices(m), "<h2>Network</h2>", _network(m)]
+                      '<h2 class="pb">Devices</h2>', _devices(m), _threats(m), "<h2>Network</h2>", _network(m)]
             if m.get("pentest"):
                 parts += ['<h2 class="pb">Active testing (Pentest Pack)</h2>', _pentest(m)]
             parts += ["<h2>Accounts</h2>", _accounts(m), '<h2 class="pb">Findings and how to fix them</h2>', _finding_blocks(m),

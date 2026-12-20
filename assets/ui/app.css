@@ -239,6 +239,9 @@ table.t{width:100%;border-collapse:collapse;border:1px solid var(--line);backgro
 @media (prefers-reduced-motion: reduce){*,*::before,*::after{animation:none !important;transition:none !important}}
 @media (max-width:1300px){.detail{flex-basis:400px}.tabs{gap:30px}main{padding:26px 28px}}
 
+.threat-list .c>div{text-align:right;overflow-wrap:anywhere;max-width:65%}
+.threat-list .link{margin-left:12px}
+@media (max-height:830px){nav.side{overflow-y:auto}.nav{min-height:40px}}
 #navs{display:flex;flex-direction:column;gap:6px}
 .t td.nm,.t .nm{white-space:nowrap}
 .split>.list{min-width:0;overflow-x:auto}

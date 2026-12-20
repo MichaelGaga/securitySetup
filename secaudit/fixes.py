@@ -1,6 +1,48 @@
 """Plain-English 'why it matters' and 'how to fix it' for every kind of finding."""
 
 FIXES = {
+    "startup": dict(
+        area="Devices", effort="Review",
+        why="An automatic launch uses a temporary or downloads folder, or hidden or encoded PowerShell. Installers can do this too.",
+        steps=["Open Task Manager > Startup apps and check the listed entry and publisher.",
+               "Ask IT to verify unfamiliar entries and run a full antivirus scan."]),
+    "tasks": dict(
+        area="Devices", effort="Review",
+        why="A scheduled task uses a temporary or downloads folder, or hidden or encoded PowerShell. Approved maintenance can do this.",
+        steps=["Open Task Scheduler and find the named task. Check its author, triggers and actions.",
+               "Confirm the task with IT before changing it."]),
+    "connections": dict(
+        area="Devices", effort="Review",
+        why="A script host or program in a temporary or downloads folder has a likely outbound internet connection. Updates can do this too.",
+        steps=["Open Resource Monitor > Network and verify the process and destination. Process IDs can change.",
+               "Ask IT to check network logs for the scan time if this was unexpected."]),
+    "defender": dict(
+        area="Devices", effort="Review",
+        why="Microsoft Defender reported an active threat at scan time.",
+        steps=["Open Windows Security > Virus & threat protection > Protection history.",
+               "Check the affected items and follow Defender's recommended actions. Contact IT for help."]),
+    "stealer": dict(
+        area="Devices", effort="Review",
+        why="Browser profile files can contain saved sign-in details. A profile backup may also copy these files.",
+        steps=["Verify the program in Task Manager and check for a planned profile backup.",
+               "If unexplained, notify IT and review account activity from a trusted device."]),
+    "ransomware": dict(
+        area="Devices", effort="Review",
+        why="Removing recovery copies can make it harder to recover from ransomware. Backup maintenance can also do this.",
+        steps=["Check whether backup maintenance was scheduled at the scan time.",
+               "If unexpected, contact IT immediately and verify that separate backups are available."]),
+    "mining": dict(
+        area="Devices", effort="Review",
+        why="A miner can use your PC's processing power without permission. A filename or pool address alone cannot confirm infection.",
+        steps=["Check whether the owner approved mining on this PC.",
+               "In Task Manager > Details, verify the program and publisher. Process IDs can be reused.",
+               "If unexplained, ask IT to investigate and run a full antivirus scan."]),
+    "harvesting": dict(
+        area="Devices", effort="Review",
+        why="Backups and migrations can look like data theft. The command alone cannot show whether data was read or sent anywhere.",
+        steps=["Check the scan time against scheduled backups and approved migrations.",
+               "Ask IT to verify the program, account and destination using activity logs. Process IDs can be reused.",
+               "If unexplained, report possible data exposure and run a full antivirus scan."]),
     "os_unsupported": dict(
         area="Patching", effort="1 to 2 hours",
         why="This version of Windows no longer gets security fixes. New weaknesses found in it stay open "

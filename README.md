@@ -8,6 +8,9 @@ A Windows app that checks a PC, the network it's on, and a business's email and 
 
 ## What it checks
 - **This PC:** Windows version and support, updates, antivirus, firewall, disk encryption (BitLocker), screen lock, UAC, remote desktop, SMB1, Secure Boot, open ports.
+- **Threat Detection** checks running programs for miner names, mining pool arguments, bulk database exports, copying of browser sign-in files and removal of recovery copies. It also checks startup programs, scheduled tasks, likely outbound connections from script hosts or temporary locations, and active and past Microsoft Defender threats. A CPU sample of at least 80% per process or GPU engine sample of at least 90% is informational. Only active Defender threats affect the score among Defender records.
+  - These are snapshots. Backups, updates and approved scripts can trigger matches. Hidden or short-lived activity can be missed. Connection direction is inferred from ports. The scan cannot confirm infection or data theft.
+  - Results may include matching startup and task names, process IDs, indicator categories and coverage counts. These checks never open databases or save raw command lines or destination addresses. Run a new scan on each PC to populate the section.
 - **Accounts:** local Windows accounts, admins, accounts with no password, and staff email addresses against known data breaches (free XposedOrNot service).
 - **Network:** devices on the network, router auto port opening (UPnP) and forwarded ports, Telnet/VNC/FTP left open, Wi-Fi security, what the internet can see (Shodan InternetDB), DNS servers.
 - **Email domain:** SPF, DMARC and DKIM records.

@@ -18,6 +18,7 @@ def analyse_scan(scan: Dict[str, Any]) -> Dict[str, Any]:
     """One scan on its own: the PC, its network, and the findings from both."""
     today = datetime.fromisoformat(scan["scanned_at"]).date()
     pc = rules.analyse_pc(scan.get("facts") or {}, today)
+    pc["device"]["checked_at"] = nice_time(scan["scanned_at"])
     inet = dict(scan.get("internet") or {})
     net = rules.analyse_network(scan.get("facts") or {}, scan.get("lan"), inet, scan.get("email"))
     em_accounts, em_findings = rules.email_accounts(scan.get("breaches") or [])
