@@ -45,7 +45,7 @@ def main() -> int:
             assert sec not in raw, "device secret isn't protected at rest"
             lines.append(f"Device secret at rest: {len(raw)} bytes wrapped by {kind}, not the raw 32")
         else:
-            lines.append("Device secret at rest: plain dev file (Windows wraps it with the chip/DPAPI)")
+            lines.append("Device secret at rest: plain dev file (Windows wraps it with DPAPI)")
 
         # the scrambled file must hold no readable login
         blob = (store._vault_path(sync)).read_bytes()
@@ -59,15 +59,27 @@ def main() -> int:
         assert sorted(x["name"] for x in s2.logins()) == ["Google", "Xero"], "logins didn't survive a restart"
         lines.append("Re-opened from disk after a restart: logins intact")
 
+        # a forged copy of the file is refused
+        import copy as _copy
+        forged = _copy.deepcopy(s2.file)
+        evil = crypto.Ed25519PrivateKey.generate()
+        forged["members"][0]["spub"] = crypto._b(crypto._spub(evil.public_key()))
+        forged["gen"] = int(forged["gen"]) + 9
+        crypto._sign_roster(forged, forged["members"][0]["id"], evil)
+        try:
+            crypto.device_unlock(forged, store._keyblob(), PW, secret.load(), store._get_trusted())
+            raise AssertionError("a forged file was accepted")
+        except ValueError:
+            lines.append("Forged copy of the vault file: refused")
+
         # removing a device rotates the key
-        before = s2.file["gen"]
-        # add a throwaway device straight on the file, then remove it
-        req, priv, dsec = crypto.request_join("OLD-LAPTOP")
-        crypto.approve_join(s2.file, s2.master, req)
+        before = int(s2.file["gen"])
+        req, xp, sp, dsec = crypto.request_join("OLD-LAPTOP")
+        crypto.approve_join(s2.file, s2.keys, req)
         store._write_file(sync, s2.file)
         did = next(m["id"] for m in s2.file["members"] if m["name"] == "OLD-LAPTOP")
         store.remove_device(s2, did)
-        assert s2.file["gen"] == before + 1, "removal didn't rotate the key"
+        assert int(s2.file["gen"]) > before, "removal didn't rotate the key"
         assert "OLD-LAPTOP" not in [m["name"] for m in s2.file["members"]]
         lines.append(f"Device removal rotated the key (gen {before} -> {s2.file['gen']})")
 

@@ -1,6 +1,7 @@
 """Vault on disk: the scrambled file lives in your chosen sync folder (your Google
-Drive folder), this device's private key and secret live locally. Handles creating,
-opening, saving (merging in anyone else's changes first), and approving new devices.
+Drive folder), this device's private keys, secret and the device list it trusts live
+locally. Handles creating, opening, saving (merging in others' changes first), and
+approving, removing or recovering devices.
 
 Google Drive's own desktop app syncs the file, so there's no extra Google setup.
 """
@@ -10,7 +11,7 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Optional
 
 from . import crypto, secret
 
@@ -22,11 +23,9 @@ VAULT_FILE = "vault.secauditvault"
 def _local() -> Path:
     return secret._dir()
 
-def _config_path() -> Path:
-    return _local() / "config.json"
-
-def _keyblob_path() -> Path:
-    return _local() / "device.key"
+def _config_path() -> Path: return _local() / "config.json"
+def _keyblob_path() -> Path: return _local() / "device.key"
+def _trusted_path() -> Path: return _local() / "trusted.json"
 
 def get_config() -> Dict:
     p = _config_path()
@@ -35,9 +34,18 @@ def get_config() -> Dict:
 def _set_config(cfg: Dict) -> None:
     _config_path().write_text(json.dumps(cfg))
 
+def _get_trusted() -> Optional[Dict]:
+    p = _trusted_path()
+    return json.loads(p.read_text()) if p.exists() else None
+
+def _set_trusted(trusted: Dict) -> None:
+    _trusted_path().write_text(json.dumps(trusted))
+
 def is_set_up() -> bool:
-    cfg = get_config()
-    return bool(cfg.get("sync_dir")) and _keyblob_path().exists()
+    return bool(get_config().get("sync_dir")) and _keyblob_path().exists()
+
+def _keyblob() -> Dict:
+    return json.loads(_keyblob_path().read_text())
 
 def _vault_path(sync_dir: str) -> Path:
     return Path(sync_dir) / VAULT_FILE
@@ -52,24 +60,26 @@ def _write_file(sync_dir: str, file: Dict) -> None:
     os.replace(tmp, p)                 # atomic: a half-written file never reaches Drive
 
 
+# the password is kept for the life of a session, to re-open a freshly pulled remote copy
+_SESSION_PW: Optional[str] = None
+
+
 # ---- a session you hold while unlocked ----------------------------------
 
 class Session:
-    def __init__(self, master: bytes, file: Dict, sync_dir: str):
-        self.master, self.file, self.sync_dir = master, file, sync_dir
+    def __init__(self, keys: "crypto.Keys", file: Dict, sync_dir: str):
+        self.keys, self.file, self.sync_dir = keys, file, sync_dir
 
     def logins(self) -> List[Dict]:
-        return crypto.visible(crypto.read_logins(self.file, self.master))
+        return crypto.visible(crypto.read_logins(self.file, self.keys.master))
 
     def _all(self) -> List[Dict]:
-        return crypto.read_logins(self.file, self.master)
+        return crypto.read_logins(self.file, self.keys.master)
 
     def save_logins(self, logins: List[Dict]) -> None:
-        """Pull anyone else's changes first, merge, then write — so a two-PC clash
-        never loses or resurrects a login."""
+        """Pull anyone else's changes first, merge, then write."""
         self._pull()
-        merged = crypto.merge_logins(self._all(), logins)
-        crypto.write_logins(self.file, self.master, merged)
+        crypto.write_logins(self.file, self.keys.master, crypto.merge_logins(self._all(), logins))
         _write_file(self.sync_dir, self.file)
 
     def _pull(self) -> None:
@@ -79,21 +89,9 @@ class Session:
             return
         if crypto.dump(remote) == crypto.dump(self.file):
             return
-        # someone else saved: reconcile (keeps the newer rotation and all logins)
-        remote_master = crypto.device_unlock(remote, _keyblob(), *(_pw_sec()))
-        self.file, self.master = crypto.reconcile(self.file, self.master, remote, remote_master)
-
-
-# the password + secret used to re-open a freshly pulled remote copy during a save
-_SESSION_PW: Optional[str] = None
-
-def _keyblob() -> Dict:
-    return json.loads(_keyblob_path().read_text())
-
-def _pw_sec() -> Tuple[str, bytes]:
-    if _SESSION_PW is None:
-        raise RuntimeError("no active session")
-    return _SESSION_PW, secret.load()
+        rk = crypto.device_unlock(remote, _keyblob(), _SESSION_PW, secret.load(), _get_trusted())
+        self.file = crypto.reconcile(self.file, self.keys, remote, rk.master, _get_trusted())
+        _set_trusted(crypto.trust_from(self.file))
 
 
 # ---- lifecycle -----------------------------------------------------------
@@ -104,6 +102,7 @@ def create_vault(password: str, device_name: str, sync_dir: str) -> str:
     secret.save(sec)
     _keyblob_path().write_text(json.dumps(local))
     _set_config({"sync_dir": sync_dir, "device_name": device_name})
+    _set_trusted(crypto.trust_from(file))
     _write_file(sync_dir, file)
     return recovery
 
@@ -115,75 +114,70 @@ def unlock(password: str) -> Session:
     sec = secret.load()
     if sec is None:
         raise ValueError("This PC isn't set up for the vault yet.")
-    master = crypto.device_unlock(file, _keyblob(), password, sec)
+    keys = crypto.device_unlock(file, _keyblob(), password, sec, _get_trusted())
+    _set_trusted(crypto.trust_from(file))        # advance trust to what we just accepted
     global _SESSION_PW
     _SESSION_PW = password
-    return Session(master, file, sync_dir)
-
-
-def unlock_with_recovery(password_to_set: str, sync_dir: str) -> Session:
-    """Open with the recovery key on a PC that isn't set up, then enrol this PC."""
-    # caller validates the recovery code via crypto.recovery_unlock before calling.
-    raise NotImplementedError
+    return Session(keys, file, sync_dir)
 
 
 # ---- device approval -----------------------------------------------------
 
 def start_join(sync_dir: str, device_name: str) -> str:
-    """On the new PC: post a join request into the vault and stash our private key.
+    """On the new PC: post a join request into the vault and stash our private keys.
     Returns the fingerprint to compare with the approving PC."""
     file = _read_file(sync_dir)
-    request, priv, sec = crypto.request_join(device_name)
+    request, xp, sp, sec = crypto.request_join(device_name)
     file.setdefault("requests", []).append(request)
     _write_file(sync_dir, file)
     _local().joinpath("pending.json").write_text(json.dumps(
-        {"req_id": request["req_id"], "priv": crypto._b(priv), "secret": crypto._b(sec),
-         "name": device_name, "sync_dir": sync_dir}))
+        {"req_id": request["req_id"], "x": crypto._b(xp), "s": crypto._b(sp),
+         "secret": crypto._b(sec), "name": device_name, "sync_dir": sync_dir}))
     return crypto.fingerprint(crypto._ub(request["pub"]))
 
 
 def pending_requests(session: Session) -> List[Dict]:
-    out = []
-    for r in session.file.get("requests", []):
-        out.append({"req_id": r["req_id"], "name": r["name"],
-                    "fingerprint": crypto.fingerprint(crypto._ub(r["pub"]))})
-    return out
+    return [{"req_id": r["req_id"], "name": r["name"], "fingerprint": crypto.fingerprint(crypto._ub(r["pub"]))}
+            for r in session.file.get("requests", [])]
 
 
 def approve(session: Session, req_id: str) -> None:
     """On an unlocked PC, after the user confirms the fingerprint matches."""
     req = next(r for r in session.file.get("requests", []) if r["req_id"] == req_id)
-    crypto.approve_join(session.file, session.master, req)
+    crypto.approve_join(session.file, session.keys, req)
+    _set_trusted(crypto.trust_from(session.file))
     _write_file(session.sync_dir, session.file)
 
 
 def finish_join(password: str) -> Session:
-    """On the new PC once it's been approved: read the master key and set this PC up."""
+    """On the new PC once it's been approved."""
     pend = json.loads(_local().joinpath("pending.json").read_text())
     file = _read_file(pend["sync_dir"])
-    master, local = crypto.finish_join(file, crypto._ub(pend["priv"]), password, crypto._ub(pend["secret"]))
+    keys, local = crypto.finish_join(file, crypto._ub(pend["x"]), crypto._ub(pend["s"]),
+                                     password, crypto._ub(pend["secret"]))
     secret.save(crypto._ub(pend["secret"]))
     _keyblob_path().write_text(json.dumps(local))
     _set_config({"sync_dir": pend["sync_dir"], "device_name": pend["name"]})
+    _set_trusted(crypto.trust_from(file))
     _local().joinpath("pending.json").unlink(missing_ok=True)
     global _SESSION_PW
     _SESSION_PW = password
-    return Session(master, file, pend["sync_dir"])
+    return Session(keys, file, pend["sync_dir"])
 
 
 def remove_device(session: Session, device_id: str) -> None:
-    new_master = crypto.remove_device(session.file, session.master, device_id)
-    session.master = new_master
+    crypto.remove_device(session.file, session.keys, device_id)
+    _set_trusted(crypto.trust_from(session.file))
     _write_file(session.sync_dir, session.file)
 
 
 def rotate_recovery(session: Session) -> str:
-    code = crypto.new_recovery_key(session.file, session.master)
+    code = crypto.new_recovery_key(session.file, session.keys)
+    _set_trusted(crypto.trust_from(session.file))
     _write_file(session.sync_dir, session.file)
     return code
 
 
 def devices(session: Session) -> List[Dict]:
-    cfg = get_config()
-    mine = cfg.get("device_name")
+    mine = get_config().get("device_name")
     return [{"id": m["id"], "name": m["name"], "this": m["name"] == mine} for m in session.file["members"]]

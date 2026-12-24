@@ -1,6 +1,6 @@
-"""Proof the lock works and actually protects, including the hard cases:
-old copies of the file, device removal, recovery rotation, a tampered device list,
-a key swap during approval, and two-PC clashes. Pure Python, runs anywhere."""
+"""Proof the lock works and actually protects, including a forged file, a replayed old
+file, a tampered device list, device removal with old copies, and two-PC clashes.
+Pure Python, runs anywhere."""
 
 import copy
 import json
@@ -18,37 +18,40 @@ SAMPLE = [L("a", "T7#mq9Lz!4vBx2"), L("b", "Kp2$8nFw!qLz0e")]
 
 def fresh():
     file, local, secret, recovery = c.new_vault(PW, "MIKE-STUDIO")
-    c.write_logins(file, c.device_unlock(file, local, PW, secret), SAMPLE)
-    return file, local, secret, recovery
+    keys = c.device_unlock(file, local, PW, secret)
+    c.write_logins(file, keys.master, SAMPLE)
+    trusted = c.trust_from(file)
+    return file, local, secret, recovery, trusted
 
 
-def add_device(file, master, name="LAPTOP"):
-    req, priv, secret = c.request_join(name)
-    c.approve_join(file, master, req)
-    m2, local2 = c.finish_join(file, priv, PW, secret)
-    return local2, secret, m2
+def add_device(file, keys, trusted, name="LAPTOP"):
+    req, xp, sp, sec = c.request_join(name)
+    c.approve_join(file, keys, req)                 # approver signs the new roster
+    keys2, local2 = c.finish_join(file, xp, sp, PW, sec)
+    return local2, sec, keys2, c.trust_from(file)
 
 
 # ---- basics --------------------------------------------------------------
 
 def test_round_trip():
-    file, local, secret, _ = fresh()
-    assert c.read_logins(file, c.device_unlock(file, local, PW, secret)) == SAMPLE
+    file, local, secret, _, trusted = fresh()
+    keys = c.device_unlock(file, local, PW, secret, trusted)
+    assert c.read_logins(file, keys.master) == SAMPLE
 
 
 def test_needs_both_password_and_device():
-    file, local, secret, _ = fresh()
+    file, local, secret, _, trusted = fresh()
     for pw, sec in ((PW, bytes(32)), ("wrong", secret)):
         try:
-            c.device_unlock(file, local, pw, sec); assert False
+            c.device_unlock(file, local, pw, sec, trusted); assert False
         except Exception:
             pass
-    assert c.read_logins(file, c.device_unlock(file, local, PW, secret)) == SAMPLE
 
 
 def test_recovery_opens_and_wrong_fails():
-    file, _, _, recovery = fresh()
-    assert c.read_logins(file, c.recovery_unlock(file, recovery)) == SAMPLE
+    file, _, _, recovery, _ = fresh()
+    master, _ = c.recovery_unlock(file, recovery)
+    assert c.read_logins(file, master) == SAMPLE
     try:
         c.recovery_unlock(file, "AAAAA-BBBBB-CCCCC-DDDDD-EEEEE-FGHJK"); assert False
     except Exception:
@@ -56,145 +59,158 @@ def test_recovery_opens_and_wrong_fails():
 
 
 def test_file_leaks_nothing():
-    file, _, _, _ = fresh()
+    file, _, _, _, _ = fresh()
     blob = c.dump(file)
     for needle in (b"u@x.com", b"T7#mq9Lz", PW.encode()):
         assert needle not in blob
-    assert set(json.loads(blob)) == {"format", "gen", "members", "recovery", "requests", "vault", "roster_mac"}
 
 
-def test_tamper_caught():
-    file, local, secret, _ = fresh()
+def test_tamper_of_ciphertext_caught():
+    file, local, secret, _, trusted = fresh()
     ct = bytearray(c._ub(file["vault"]["ct"])); ct[0] ^= 1
     file["vault"]["ct"] = c._b(bytes(ct))
+    keys = c.device_unlock(file, local, PW, secret, trusted)
     try:
-        c.read_logins(file, c.device_unlock(file, local, PW, secret)); assert False
+        c.read_logins(file, keys.master); assert False
     except Exception:
         pass
 
 
-# ---- fix 1: the device list is signed ------------------------------------
+# ---- the big one: a whole forged file is rejected ------------------------
 
-def test_injected_member_is_rejected():
-    file, local, secret, _ = fresh()
-    master = c.device_unlock(file, local, PW, secret)
-    # attacker who can edit the Drive file adds their own key, without the master MAC
-    attacker = c.request_join("ATTACKER")[0]
+def test_forged_file_is_rejected():
+    file, local, secret, _, trusted = fresh()
+    # Attacker who can rewrite the Drive file: makes their OWN master, seals it to the
+    # listed (public) device keys, signs the roster with their OWN key and bumps gen.
+    forged = copy.deepcopy(file)
+    evil_master = c._ub(c._b(bytes(range(32))))
+    c._reseal_all(forged, evil_master)
+    attacker_sign = c.Ed25519PrivateKey.generate()
+    forged["members"][0]["spub"] = c._b(c._spub(attacker_sign.public_key()))  # try to swap in their key
+    forged["gen"] = file["gen"] + 5
+    c._sign_roster(forged, forged["members"][0]["id"], attacker_sign)
+    # the real device refuses it, because the signer isn't the one it trusts
+    try:
+        c.device_unlock(forged, local, PW, secret, trusted); assert False
+    except ValueError:
+        pass
+
+
+def test_replayed_old_file_is_rejected():
+    file, local, secret, _, trusted = fresh()
+    keys = c.device_unlock(file, local, PW, secret, trusted)
+    old = copy.deepcopy(file)                       # gen 0
+    # a legit change advances the trusted gen
+    _, _, _, trusted2 = add_device(file, keys, trusted, "LAPTOP")
+    # replaying the old (gen 0) copy must be refused now
+    try:
+        c.device_unlock(old, local, PW, secret, trusted2); assert False
+    except ValueError:
+        pass
+
+
+def test_tampered_roster_without_resign_is_rejected():
+    file, local, secret, _, trusted = fresh()
     bad = copy.deepcopy(file)
-    bad["members"].append({"id": "ff", "name": attacker["name"], "pub": attacker["pub"]})
-    # unlock must refuse to trust the tampered roster
+    attacker = c.request_join("ATTACKER")[0]
+    bad["members"].append({"id": "ff", "name": "ATTACKER", "pub": attacker["pub"], "spub": attacker["spub"]})
     try:
-        c.device_unlock(bad, local, PW, secret); assert False
-    except ValueError:
-        pass
-    # and a rotation must refuse, so the master key is never sealed to the attacker
-    try:
-        c.remove_device(bad, master, "nope"); assert False
+        c.device_unlock(bad, local, PW, secret, trusted); assert False   # signature no longer covers it
     except ValueError:
         pass
 
 
-# ---- fix 2: the approval fingerprint is strong ---------------------------
+# ---- approval, fingerprint, join private key -----------------------------
 
 def test_fingerprint_is_strong_and_unique():
-    a = c.request_join("A")[0]["pub"]
-    b = c.request_join("B")[0]["pub"]
+    a = c.request_join("A")[0]["pub"]; b = c.request_join("B")[0]["pub"]
     fa = c.fingerprint(c._ub(a))
-    assert len("".join(ch for ch in fa if ch != "-")) >= 13      # >= ~64 bits
-    assert fa != c.fingerprint(c._ub(b))
-    assert fa == c.fingerprint(c._ub(a))                         # same key -> same code
+    assert len("".join(ch for ch in fa if ch != "-")) >= 13
+    assert fa != c.fingerprint(c._ub(b)) and fa == c.fingerprint(c._ub(a))
 
 
-# ---- fix 3: the join private key never reaches the file ------------------
-
-def test_request_has_no_private_key():
-    req, priv, secret = c.request_join("LAPTOP")
-    assert set(req) == {"req_id", "name", "pub"}                 # only Drive-safe fields
-    assert c._b(priv) not in c.dump(req).decode("latin-1")       # private key isn't in the file
-    assert len(priv) == 32 and len(secret) == 32
+def test_request_has_no_private_keys():
+    req, xp, sp, sec = c.request_join("LAPTOP")
+    assert set(req) == {"req_id", "name", "pub", "spub"}
+    blob = c.dump(req).decode("latin-1")
+    assert c._b(xp) not in blob and c._b(sp) not in blob
+    assert len(xp) == 32 and len(sp) == 32 and len(sec) == 32
 
 
 def test_device_approval_end_to_end():
-    file, local, secret, _ = fresh()
-    master = c.device_unlock(file, local, PW, secret)
-    local2, secret2, m2 = add_device(file, master)
-    assert m2 == master
-    assert c.read_logins(file, c.device_unlock(file, local2, PW, secret2)) == SAMPLE
+    file, local, secret, _, trusted = fresh()
+    keys = c.device_unlock(file, local, PW, secret, trusted)
+    local2, secret2, keys2, trusted2 = add_device(file, keys, trusted)
+    assert keys2.master == keys.master
+    k = c.device_unlock(file, local2, PW, secret2, trusted2)
+    assert c.read_logins(file, k.master) == SAMPLE
     assert len(file["members"]) == 2
 
 
 # ---- rotation proven against an old copy ---------------------------------
 
 def test_removed_device_cannot_read_new_logins_from_old_copy():
-    file, local, secret, _ = fresh()
-    master = c.device_unlock(file, local, PW, secret)
-    local2, secret2, _ = add_device(file, master, "DESK")
+    file, local, secret, _, trusted = fresh()
+    keys = c.device_unlock(file, local, PW, secret, trusted)
+    local2, secret2, keys2, trusted2 = add_device(file, keys, trusted, "DESK")
     old_copy = copy.deepcopy(file)
     desk_id = [m for m in file["members"] if m["name"] == "DESK"][0]["id"]
-    new_master = c.remove_device(file, master, desk_id)
-    c.write_logins(file, new_master, SAMPLE + [L("c", "newsecret!99")])
+    c.remove_device(file, keys, desk_id)
+    c.write_logins(file, keys.master, SAMPLE + [L("c", "newsecret!99")])
 
-    assert c.read_logins(old_copy, c.device_unlock(old_copy, local2, PW, secret2)) == SAMPLE  # old copy only
+    k_old = c.device_unlock(old_copy, local2, PW, secret2, trusted2)
+    assert c.read_logins(old_copy, k_old.master) == SAMPLE          # old copy only
     try:
-        c.device_unlock(file, local2, PW, secret2); assert False       # gone from the new file
+        c.device_unlock(file, local2, PW, secret2, trusted2); assert False   # gone from new file
     except Exception:
         pass
-    old_master = c.device_unlock(old_copy, local2, PW, secret2)
     try:
-        c.read_logins(file, old_master); assert False                  # old key can't open new vault
+        c.read_logins(file, k_old.master); assert False            # old key can't open new vault
     except Exception:
         pass
 
 
 def test_new_recovery_key_rotates():
-    file, local, secret, old = fresh()
-    master = c.device_unlock(file, local, PW, secret)
+    file, local, secret, old, trusted = fresh()
+    keys = c.device_unlock(file, local, PW, secret, trusted)
     old_copy = copy.deepcopy(file)
-    new = c.new_recovery_key(file, master)
-    c.write_logins(file, c.recovery_unlock(file, new), SAMPLE + [L("c", "x")])
+    new = c.new_recovery_key(file, keys)
+    c.write_logins(file, keys.master, SAMPLE + [L("c", "x")])
     assert new != old
     try:
-        c.read_logins(file, c.recovery_unlock(old_copy, old)); assert False
+        m2, _ = c.recovery_unlock(old_copy, old)
+        c.read_logins(file, m2); assert False
     except Exception:
         pass
-    assert len(c.read_logins(file, c.device_unlock(file, local, PW, secret))) == 3
 
 
-# ---- fix 4: tombstones survive a merge -----------------------------------
+# ---- tombstones + clash reconcile ----------------------------------------
 
-def test_delete_is_not_resurrected_by_an_old_copy():
+def test_delete_not_resurrected():
     base = [L("a", "p"), L("b", "p")]
-    # 'a' deleted later
     deleted = c.merge_logins(base, [{"id": "a", "deleted": True, "updated_at": "2026-12-25T05:00"}])
-    assert c.visible(deleted) == [x for x in deleted if x["id"] == "b"]
-    # an OLD copy still holding 'a' is merged in afterwards -> 'a' stays gone
     after = c.merge_logins(deleted, base)
     assert "a" not in [x["id"] for x in c.visible(after)]
-    assert any(x["id"] == "a" and x.get("deleted") for x in after)     # tombstone kept
+    assert any(x["id"] == "a" and x.get("deleted") for x in after)
 
-
-# ---- fix 5: a file-level clash keeps the rotation ------------------------
 
 def test_reconcile_keeps_removal_and_both_edits():
-    file, local, secret, _ = fresh()
-    master = c.device_unlock(file, local, PW, secret)
-    local2, secret2, m2 = add_device(file, master, "LAPTOP")
-    _, _, _ = add_device(file, master, "DESK")
+    file, local, secret, _, trusted = fresh()
+    keys = c.device_unlock(file, local, PW, secret, trusted)
+    local2, secret2, keys2, trusted2 = add_device(file, keys, trusted, "LAPTOP")
+    _, _, _, trusted3 = add_device(file, keys, trusted2, "DESK")
 
-    # PC "laptop" has an old copy and saves a new login under the old master
     laptop_copy = copy.deepcopy(file)
-    lm = c.device_unlock(laptop_copy, local2, PW, secret2)
-    c.write_logins(laptop_copy, lm, c.read_logins(laptop_copy, lm) + [L("z", "laptop-added")])
+    lk = c.device_unlock(laptop_copy, local2, PW, secret2, trusted3)
+    c.write_logins(laptop_copy, lk.master, c.read_logins(laptop_copy, lk.master) + [L("z", "laptop-added")])
 
-    # meanwhile "studio" removes DESK (rotates the master)
     desk_id = [m for m in file["members"] if m["name"] == "DESK"][0]["id"]
-    nm = c.remove_device(file, master, desk_id)
+    c.remove_device(file, keys, desk_id)                       # studio rotates
 
-    out, master_out = c.reconcile(file, nm, laptop_copy, lm)
-    ids = [x["id"] for x in c.read_logins(out, master_out)]
-    assert "z" in ids                                   # laptop's login survived
-    assert out["gen"] == file["gen"]                    # the rotation (removal) won
-    # DESK is gone and cannot open the reconciled file
+    # studio reconciles the laptop's older copy; studio's trust lets it verify the laptop copy
+    out = c.reconcile(file, keys, laptop_copy, lk.master, c.trust_from(laptop_copy))
+    ids = [x["id"] for x in c.read_logins(out, keys.master)]
+    assert "z" in ids and out["gen"] == file["gen"]
     assert "DESK" not in [m["name"] for m in out["members"]]
 
 

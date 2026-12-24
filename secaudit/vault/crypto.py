@@ -1,43 +1,45 @@
 """The lock for Vault.
 
-Nothing here touches a disk, a screen or Google Drive. It turns a vault's
-contents into one scrambled blob and back, and only when the right keys are given.
+Nothing here touches a disk, a screen or Google Drive. It turns a vault's contents
+into one scrambled blob and back, and only when the right keys are given.
 
 How it works:
-  - One random master key actually encrypts your logins (AES-256-GCM).
-  - Every device has its own key pair. The vault file holds each device's PUBLIC
-    key and a copy of the master key sealed to it. A device's PRIVATE key lives
-    only on that device, locked at rest by your password mixed with that device's
-    own secret (its security chip, or Windows' own protection where there's no chip).
-  - The recovery key is its own key pair too: the private half is rebuilt from the
-    128-bit key you print once; the public half lives in the file.
-  - The list of devices and the recovery public key are signed with the master key,
-    so nobody who can only edit the Drive file can slip their own key in.
+  - One random master key encrypts your logins (AES-256-GCM).
+  - Every device has TWO key pairs: a sealing key (so the master key can be handed to
+    it) and a signing key (so it can authorise changes). The file holds both PUBLIC
+    keys; the PRIVATE halves live only on that device, locked at rest by your password
+    mixed with that device's own secret.
+  - The device list is SIGNED by a device, and each device remembers the list it last
+    trusted. A file that is signed by an unknown device, or is older than the one it
+    last saw, is refused. So someone who can only rewrite the Drive file can't make a
+    new master key, seal it to your devices and take the vault over.
+  - The recovery key is its own pair, rebuilt from the 128-bit key you print once.
 
 Opening on a device needs BOTH your password and that device's secret. Google Drive
-only ever holds the signed, sealed blob below.
+only ever holds the signed, sealed blob.
 """
 
 from __future__ import annotations
 
 import base64
 import hashlib
-import hmac
 import json
 import os
 import secrets
 from typing import Dict, List, Optional, Tuple
 
 from argon2.low_level import Type, hash_secret_raw
+from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey, X25519PublicKey
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
 from cryptography.hazmat.primitives.serialization import (
     Encoding, PrivateFormat, PublicFormat, NoEncryption)
 
-FORMAT = 2
-ARGON_TIME, ARGON_MEM, ARGON_LANES = 3, 64 * 1024, 4   # slow hash: 64 MB, 3 passes
+FORMAT = 3
+ARGON_TIME, ARGON_MEM, ARGON_LANES = 3, 64 * 1024, 4
 
 
 # ---- tiny helpers --------------------------------------------------------
@@ -46,17 +48,17 @@ def _b(x: bytes) -> str: return base64.b64encode(x).decode()
 def _ub(s: str) -> bytes: return base64.b64decode(s.encode())
 def _argon(pw: bytes, salt: bytes) -> bytes:
     return hash_secret_raw(pw, salt, ARGON_TIME, ARGON_MEM, ARGON_LANES, 32, Type.ID)
-def _pub_bytes(pub: X25519PublicKey) -> bytes:
-    return pub.public_bytes(Encoding.Raw, PublicFormat.Raw)
-def _priv_bytes(priv: X25519PrivateKey) -> bytes:
-    return priv.private_bytes(Encoding.Raw, PrivateFormat.Raw, NoEncryption())
+def _xpub(k: X25519PublicKey) -> bytes: return k.public_bytes(Encoding.Raw, PublicFormat.Raw)
+def _xpriv(k: X25519PrivateKey) -> bytes: return k.private_bytes(Encoding.Raw, PrivateFormat.Raw, NoEncryption())
+def _spub(k: Ed25519PublicKey) -> bytes: return k.public_bytes(Encoding.Raw, PublicFormat.Raw)
+def _spriv(k: Ed25519PrivateKey) -> bytes: return k.private_bytes(Encoding.Raw, PrivateFormat.Raw, NoEncryption())
 
 
-# ---- sealed box: encrypt a message to someone's public key --------------
+# ---- sealed box: encrypt a message to a sealing public key --------------
 
 def seal_to(recipient_pub: bytes, msg: bytes) -> Dict[str, str]:
     eph = X25519PrivateKey.generate()
-    eph_pub = _pub_bytes(eph.public_key())
+    eph_pub = _xpub(eph.public_key())
     shared = eph.exchange(X25519PublicKey.from_public_bytes(recipient_pub))
     key = HKDF(hashes.SHA256(), 32, None, b"vault-seal").derive(shared + eph_pub + recipient_pub)
     nonce = os.urandom(12)
@@ -65,7 +67,7 @@ def seal_to(recipient_pub: bytes, msg: bytes) -> Dict[str, str]:
 
 def unseal(recipient_priv: X25519PrivateKey, blob: Dict[str, str]) -> bytes:
     eph_pub = _ub(blob["eph"])
-    recipient_pub = _pub_bytes(recipient_priv.public_key())
+    recipient_pub = _xpub(recipient_priv.public_key())
     shared = recipient_priv.exchange(X25519PublicKey.from_public_bytes(eph_pub))
     key = HKDF(hashes.SHA256(), 32, None, b"vault-seal").derive(shared + eph_pub + recipient_pub)
     return AESGCM(key).decrypt(_ub(blob["nonce"]), _ub(blob["ct"]), None)
@@ -73,11 +75,7 @@ def unseal(recipient_priv: X25519PrivateKey, blob: Dict[str, str]) -> bytes:
 
 # ---- codes people see ----------------------------------------------------
 
-_WORDS = ("harbor lantern copper ritual maple rocket violet cobalt silver timber "
-          "pepper garden willow anchor marble ember meadow cedar falcon pencil "
-          "ladder orchid velvet bronze walnut jigsaw lemon pirate quartz tunnel "
-          "cactus signal hollow ribbon domino pigeon kettle magnet beacon saddle").split()
-_B32 = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"   # no look-alike letters
+_B32 = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 
 
 def _b32(n: int, chars: int) -> str:
@@ -89,8 +87,7 @@ def _b32(n: int, chars: int) -> str:
 
 
 def gen_recovery_key() -> str:
-    """A real 128-bit key, shown as groups of five, e.g. 'K7PQ2-9WERT-...'. Printed once."""
-    s = _b32(int.from_bytes(secrets.token_bytes(16), "big"), 26)   # 26 chars ~ 130 bits
+    s = _b32(int.from_bytes(secrets.token_bytes(16), "big"), 26)
     return "-".join(s[i:i + 5] for i in range(0, 26, 5))
 
 
@@ -102,52 +99,77 @@ def fingerprint(pub: bytes) -> str:
     """A code both PCs show from the same public key, so the user checks they match
     before approving. ~70 bits, so a swapped key can't be made to show the same code."""
     n = int.from_bytes(hashlib.sha256(b"vault-fp" + pub).digest()[:9], "big")
-    s = _b32(n, 14)                                    # 14 chars ~ 70 bits
+    s = _b32(n, 14)
     return "-".join(s[i:i + 4] for i in range(0, 14, 4)).rstrip("-")
 
 
-# ---- device private key at rest (stays on the device) -------------------
+# ---- a device's private keys, locked at rest on the device --------------
 
-def _device_local(priv: X25519PrivateKey, password: str, device_secret: bytes) -> Dict:
+def _device_local(xpriv: X25519PrivateKey, spriv: Ed25519PrivateKey, password: str, device_secret: bytes) -> Dict:
     salt = os.urandom(16)
     key = HKDF(hashes.SHA256(), 32, None, b"vault-at-rest").derive(_argon(password.encode(), salt) + device_secret)
     nonce = os.urandom(12)
-    return {"salt": _b(salt), "nonce": _b(nonce), "ct": _b(AESGCM(key).encrypt(nonce, _priv_bytes(priv), None))}
+    payload = _xpriv(xpriv) + _spriv(spriv)
+    return {"salt": _b(salt), "nonce": _b(nonce), "ct": _b(AESGCM(key).encrypt(nonce, payload, None))}
 
 
-def _open_local(local: Dict, password: str, device_secret: bytes) -> X25519PrivateKey:
+def _open_local(local: Dict, password: str, device_secret: bytes) -> Tuple[X25519PrivateKey, Ed25519PrivateKey]:
     key = HKDF(hashes.SHA256(), 32, None, b"vault-at-rest").derive(
         _argon(password.encode(), _ub(local["salt"])) + device_secret)
     raw = AESGCM(key).decrypt(_ub(local["nonce"]), _ub(local["ct"]), None)
-    return X25519PrivateKey.from_private_bytes(raw)
+    return X25519PrivateKey.from_private_bytes(raw[:32]), Ed25519PrivateKey.from_private_bytes(raw[32:64])
 
 
-def _recovery_priv(code: str, salt: bytes) -> X25519PrivateKey:
-    return X25519PrivateKey.from_private_bytes(_argon(_norm(code), salt))
+def _recovery_keys(code: str, salt: bytes) -> Tuple[X25519PrivateKey, Ed25519PrivateKey]:
+    seed = _argon(_norm(code), salt)
+    sseed = HKDF(hashes.SHA256(), 32, None, b"vault-recovery-sign").derive(seed)
+    return X25519PrivateKey.from_private_bytes(seed), Ed25519PrivateKey.from_private_bytes(sseed)
 
 
-# ---- the roster is signed with the master key ---------------------------
+# ---- the signed device list (roster) ------------------------------------
 
-def _canon_roster(file: Dict) -> bytes:
-    """The parts an outsider must not be able to change: who the devices are and the
-    recovery public key, plus the generation so an old roster can't be replayed."""
-    members = sorted([[m["id"], m["name"], m["pub"]] for m in file["members"]])
-    rec = [file["recovery"]["salt"], file["recovery"]["pub"]]
+def _canon(file: Dict) -> bytes:
+    """The parts that must not change without a trusted device's signature."""
+    members = sorted([[m["id"], m["name"], m["pub"], m["spub"]] for m in file["members"]])
+    rec = [file["recovery"]["salt"], file["recovery"]["pub"], file["recovery"]["spub"]]
     return json.dumps([file["format"], file["gen"], members, rec], separators=(",", ":")).encode()
 
 
-def _roster_key(master: bytes) -> bytes:
-    return HKDF(hashes.SHA256(), 32, None, b"vault-roster").derive(master)
+def _sign_roster(file: Dict, signer_id: str, sign_priv: Ed25519PrivateKey) -> None:
+    file["roster_sig"] = {"signer": signer_id, "sig": _b(sign_priv.sign(_canon(file)))}
 
 
-def _sign_roster(file: Dict, master: bytes) -> None:
-    file["roster_mac"] = _b(hmac.new(_roster_key(master), _canon_roster(file), hashlib.sha256).digest())
+def trust_from(file: Dict) -> Dict:
+    """The trust a device stores locally after it accepts a file: who may sign, and how far
+    the device list has advanced."""
+    return {"members": {m["id"]: m["spub"] for m in file["members"]},
+            "recovery": file["recovery"]["spub"], "gen": int(file["gen"])}
 
 
-def _verify_roster(file: Dict, master: bytes) -> None:
-    want = hmac.new(_roster_key(master), _canon_roster(file), hashlib.sha256).digest()
-    if not hmac.compare_digest(want, _ub(file.get("roster_mac", ""))):
-        raise ValueError("The vault's device list has been tampered with.")
+def verify(file: Dict, trusted: Optional[Dict]) -> None:
+    """Refuse a file that a trusted device didn't sign, or that is older than the last one
+    this device saw. `trusted` is None only when first establishing trust (join/recovery)."""
+    sig = file.get("roster_sig")
+    if not sig:
+        raise ValueError("This vault file isn't signed.")
+    if trusted is not None:
+        allowed = dict(trusted.get("members", {}))
+        allowed["recovery"] = trusted.get("recovery")
+        spub = allowed.get(sig["signer"])
+        if not spub:
+            raise ValueError("This vault file was signed by a device you don't trust.")
+        try:
+            Ed25519PublicKey.from_public_bytes(_ub(spub)).verify(_ub(sig["sig"]), _canon(file))
+        except InvalidSignature:
+            raise ValueError("This vault file's signature doesn't check out.")
+        if int(file["gen"]) < int(trusted.get("gen", 0)):
+            raise ValueError("This is an older copy of the vault (possible rollback).")
+    else:
+        # bootstrapping: the signature must at least verify against a key named in the file itself
+        infile = {m["id"]: m["spub"] for m in file["members"]}
+        infile["recovery"] = file["recovery"]["spub"]
+        spub = infile.get(sig["signer"])
+        Ed25519PublicKey.from_public_bytes(_ub(spub)).verify(_ub(sig["sig"]), _canon(file))
 
 
 def _reseal_all(file: Dict, master: bytes) -> None:
@@ -162,51 +184,48 @@ def new_vault(password: str, device_name: str) -> Tuple[Dict, Dict, bytes, str]:
     """Create a brand-new vault.
     Returns (file to sync, this device's local blob, this device's secret, recovery key)."""
     master = os.urandom(32)
-    dev = X25519PrivateKey.generate()
+    xpriv, spriv = X25519PrivateKey.generate(), Ed25519PrivateKey.generate()
     device_secret = os.urandom(32)
     recovery = gen_recovery_key()
     rsalt = os.urandom(16)
-    rpriv = _recovery_priv(recovery, rsalt)
+    rx, rs = _recovery_keys(recovery, rsalt)
+    did = secrets.token_hex(8)
 
     file = {"format": FORMAT, "gen": 0,
-            "members": [{"id": secrets.token_hex(8), "name": device_name, "pub": _b(_pub_bytes(dev.public_key()))}],
-            "recovery": {"salt": _b(rsalt), "pub": _b(_pub_bytes(rpriv.public_key()))},
+            "members": [{"id": did, "name": device_name,
+                         "pub": _b(_xpub(xpriv.public_key())), "spub": _b(_spub(spriv.public_key()))}],
+            "recovery": {"salt": _b(rsalt), "pub": _b(_xpub(rx.public_key())), "spub": _b(_spub(rs.public_key()))},
             "requests": [], "vault": _seal_vault(master, [])}
     _reseal_all(file, master)
-    _sign_roster(file, master)
-    return file, _device_local(dev, password, device_secret), device_secret, recovery
+    _sign_roster(file, did, spriv)
+    return file, _device_local(xpriv, spriv, password, device_secret), device_secret, recovery
 
 
-def device_unlock(file: Dict, local: Dict, password: str, device_secret: bytes) -> bytes:
-    """Open the vault with this device. Needs both the password and the device secret."""
-    dev = _open_local(local, password, device_secret)       # raises if password/secret wrong
-    mypub = _b(_pub_bytes(dev.public_key()))
+class Keys:
+    """What a device holds in memory while unlocked."""
+    def __init__(self, master: bytes, my_id: str, xpriv: X25519PrivateKey, spriv: Ed25519PrivateKey):
+        self.master, self.my_id, self.xpriv, self.spriv = master, my_id, xpriv, spriv
+
+
+def device_unlock(file: Dict, local: Dict, password: str, device_secret: bytes,
+                  trusted: Optional[Dict] = None) -> Keys:
+    """Open the vault with this device. Needs both the password and the device secret.
+    Pass the device's stored `trusted` so a tampered file is refused."""
+    xpriv, spriv = _open_local(local, password, device_secret)   # raises if password/secret wrong
+    mypub = _b(_xpub(xpriv.public_key()))
     for m in file["members"]:
         if m["pub"] == mypub:
-            master = unseal(dev, m["sealed"])
-            _verify_roster(file, master)                    # the device list must be genuine
-            return master
+            verify(file, trusted)
+            return Keys(unseal(xpriv, m["sealed"]), m["id"], xpriv, spriv)
     raise ValueError("This device isn't approved for this vault any more.")
 
 
-def recovery_unlock(file: Dict, code: str) -> bytes:
-    rpriv = _recovery_priv(code, _ub(file["recovery"]["salt"]))
-    if _b(_pub_bytes(rpriv.public_key())) != file["recovery"]["pub"]:
+def recovery_unlock(file: Dict, code: str) -> Tuple[bytes, Ed25519PrivateKey]:
+    rx, rs = _recovery_keys(code, _ub(file["recovery"]["salt"]))
+    if _b(_xpub(rx.public_key())) != file["recovery"]["pub"]:
         raise ValueError("That recovery key is wrong.")
-    master = unseal(rpriv, file["recovery"]["sealed"])
-    _verify_roster(file, master)
-    return master
-
-
-def new_recovery_key(file: Dict, master: bytes) -> str:
-    """Retire the old recovery key for good and make a new one (rotates the master key)."""
-    _verify_roster(file, master)
-    rsalt = os.urandom(16)
-    recovery = gen_recovery_key()
-    rpriv = _recovery_priv(recovery, rsalt)
-    file["recovery"] = {"salt": _b(rsalt), "pub": _b(_pub_bytes(rpriv.public_key()))}
-    _rotate(file, master)
-    return recovery
+    verify(file, None)                     # recovery is a trust root the user physically holds
+    return unseal(rx, file["recovery"]["sealed"]), rs
 
 
 # ---- the logins inside ---------------------------------------------------
@@ -215,76 +234,79 @@ def _seal_vault(master: bytes, logins: List[Dict]) -> Dict[str, str]:
     nonce = os.urandom(12)
     return {"nonce": _b(nonce), "ct": _b(AESGCM(master).encrypt(nonce, json.dumps({"logins": logins}).encode(), None))}
 
-
 def read_logins(file: Dict, master: bytes) -> List[Dict]:
     return json.loads(AESGCM(master).decrypt(_ub(file["vault"]["nonce"]), _ub(file["vault"]["ct"]), None))["logins"]
-
 
 def write_logins(file: Dict, master: bytes, logins: List[Dict]) -> None:
     file["vault"] = _seal_vault(master, logins)
 
-
 def visible(logins: List[Dict]) -> List[Dict]:
-    """Logins to show: tombstones (deleted markers) are kept in storage but hidden here."""
     return [x for x in logins if not x.get("deleted")]
 
 
-# ---- approving another device (public-key, confirmed by a code) ----------
+# ---- approving another device -------------------------------------------
 
-def request_join(device_name: str) -> Tuple[Dict, bytes, bytes]:
-    """On the new PC: make a key pair and a Drive-safe join request.
-    Returns (request for the file, this device's PRIVATE key, this device's secret).
-    The private key never goes in the request, so it can't reach Drive."""
-    dev = X25519PrivateKey.generate()
-    request = {"req_id": secrets.token_hex(8), "name": device_name, "pub": _b(_pub_bytes(dev.public_key()))}
-    return request, _priv_bytes(dev), os.urandom(32)
+def request_join(device_name: str) -> Tuple[Dict, bytes, bytes, bytes]:
+    """On the new PC: make both key pairs and a Drive-safe request.
+    Returns (request, sealing-private, signing-private, device-secret). The privates
+    never go in the request, so they can't reach Drive."""
+    xpriv, spriv = X25519PrivateKey.generate(), Ed25519PrivateKey.generate()
+    request = {"req_id": secrets.token_hex(8), "name": device_name,
+               "pub": _b(_xpub(xpriv.public_key())), "spub": _b(_spub(spriv.public_key()))}
+    return request, _xpriv(xpriv), _spriv(spriv), os.urandom(32)
 
 
-def approve_join(file: Dict, master: bytes, request: Dict) -> None:
+def approve_join(file: Dict, keys: Keys, request: Dict) -> None:
     """On an already-unlocked PC, after the user has checked the fingerprint matches."""
-    _verify_roster(file, master)
-    pub = _ub(request["pub"])
     file["members"].append({"id": secrets.token_hex(8), "name": request["name"],
-                            "pub": _b(pub), "sealed": seal_to(pub, master)})
+                            "pub": request["pub"], "spub": request["spub"],
+                            "sealed": seal_to(_ub(request["pub"]), keys.master)})
     file["requests"] = [r for r in file.get("requests", []) if r.get("req_id") != request.get("req_id")]
-    _sign_roster(file, master)
+    file["gen"] = int(file["gen"]) + 1
+    _sign_roster(file, keys.my_id, keys.spriv)
 
 
-def finish_join(file: Dict, device_private: bytes, password: str, device_secret: bytes) -> Tuple[bytes, Dict]:
-    """Back on the new PC once approved: read the master key with the private key held
-    locally, and write this device's own at-rest blob. Returns (master, local blob)."""
-    dev = X25519PrivateKey.from_private_bytes(device_private)
-    mypub = _b(_pub_bytes(dev.public_key()))
+def finish_join(file: Dict, x_priv: bytes, s_priv: bytes, password: str, device_secret: bytes) -> Tuple[Keys, Dict]:
+    """On the new PC once approved. Returns (Keys, local blob to store)."""
+    xpriv = X25519PrivateKey.from_private_bytes(x_priv)
+    spriv = Ed25519PrivateKey.from_private_bytes(s_priv)
+    mypub = _b(_xpub(xpriv.public_key()))
     for m in file["members"]:
         if m["pub"] == mypub:
-            master = unseal(dev, m["sealed"])
-            _verify_roster(file, master)
-            return master, _device_local(dev, password, device_secret)
+            verify(file, None)             # trust is bootstrapped from the human-confirmed approval
+            keys = Keys(unseal(xpriv, m["sealed"]), m["id"], xpriv, spriv)
+            return keys, _device_local(xpriv, spriv, password, device_secret)
     raise ValueError("This device hasn't been approved yet.")
 
 
-def remove_device(file: Dict, master: bytes, device_id: str) -> bytes:
-    """Drop a device AND rotate the master key, re-encrypting so an old copy of the file
-    plus the removed device can't read anything saved from now on. Returns the new master."""
-    _verify_roster(file, master)
+def remove_device(file: Dict, keys: Keys, device_id: str) -> None:
+    """Drop a device AND rotate the master key, re-encrypting so an old copy plus the
+    removed device can't read later saves."""
     file["members"] = [m for m in file["members"] if m["id"] != device_id]
-    return _rotate(file, master)
+    _rotate(file, keys)
 
 
-def _rotate(file: Dict, old_master: bytes) -> bytes:
+def new_recovery_key(file: Dict, keys: Keys) -> str:
+    rsalt = os.urandom(16)
+    recovery = gen_recovery_key()
+    rx, rs = _recovery_keys(recovery, rsalt)
+    file["recovery"] = {"salt": _b(rsalt), "pub": _b(_xpub(rx.public_key())), "spub": _b(_spub(rs.public_key()))}
+    _rotate(file, keys)
+    return recovery
+
+
+def _rotate(file: Dict, keys: Keys) -> None:
     new_master = os.urandom(32)
-    write_logins(file, new_master, read_logins(file, old_master))   # re-encrypt the logins
-    file["gen"] = int(file.get("gen", 0)) + 1
-    _reseal_all(file, new_master)                                   # re-seal to all public keys
-    _sign_roster(file, new_master)
-    return new_master
+    write_logins(file, new_master, read_logins(file, keys.master))
+    file["gen"] = int(file["gen"]) + 1
+    _reseal_all(file, new_master)
+    keys.master = new_master
+    _sign_roster(file, keys.my_id, keys.spriv)
 
 
-# ---- merging two copies so a two-PC clash never loses anything ----------
+# ---- merging two copies --------------------------------------------------
 
 def merge_logins(a: List[Dict], b: List[Dict]) -> List[Dict]:
-    """Union by id; newest edit wins. Tombstones are KEPT, so a late-arriving old copy
-    can't bring a deleted login back."""
     out: Dict[str, Dict] = {}
     for item in list(a) + list(b):
         k = item.get("id")
@@ -295,21 +317,22 @@ def merge_logins(a: List[Dict], b: List[Dict]) -> List[Dict]:
     return list(out.values())
 
 
-def reconcile(current_file: Dict, current_master: bytes,
-              remote_file: Dict, remote_master: bytes) -> Tuple[Dict, bytes]:
-    """Combine my copy with the remote copy, losing no logins and keeping the newer
-    rotation (a device removal or recovery-key change). Returns (file to write, master)."""
-    _verify_roster(current_file, current_master)
-    _verify_roster(remote_file, remote_master)
-    if int(remote_file.get("gen", 0)) > int(current_file.get("gen", 0)):
-        base, master = remote_file, remote_master       # remote rotated: its device list wins
-    else:
-        base, master = current_file, current_master
-    merged = merge_logins(read_logins(current_file, current_master),
+def reconcile(current_file: Dict, keys: Keys, remote_file: Dict, remote_master: bytes,
+              trusted: Optional[Dict]) -> Dict:
+    """Combine my copy with a remote copy, losing no logins and keeping the newer, TRUSTED
+    rotation. The remote is only preferred if it verifies against trust. Returns the file to
+    write; keys.master is updated if the remote's rotation wins."""
+    verify(remote_file, trusted)
+    merged = merge_logins(read_logins(current_file, keys.master),     # read both before any change
                           read_logins(remote_file, remote_master))
-    out = json.loads(json.dumps(base))                  # deep copy
+    if int(remote_file.get("gen", 0)) > int(current_file.get("gen", 0)):
+        base, master = remote_file, remote_master                     # remote rotated: its list wins
+        keys.master = remote_master
+    else:
+        base, master = current_file, keys.master
+    out = json.loads(json.dumps(base))
     write_logins(out, master, merged)
-    return out, master
+    return out
 
 
 # ---- the bytes on disk / in Drive ---------------------------------------

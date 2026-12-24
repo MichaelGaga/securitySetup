@@ -55,24 +55,35 @@ def _dpapi(data: bytes, unprotect: bool) -> bytes:
         ctypes.windll.kernel32.LocalFree(out.pbData)
 
 
-# ---- security-chip detection (best effort, read-only) -------------------
+# ---- how this PC's secret is actually protected -------------------------
 
-def chip_status() -> Tuple[str, str]:
-    """('chip'|'windows'|'plain', human text). Never raises."""
+def _has_chip() -> bool:
+    """Best-effort: is a usable security chip (TPM) present? Read-only, never raises."""
     if not IS_WIN:
-        return "plain", "Not Windows: using a plain test file (never shipped)."
+        return False
     try:
         import subprocess
         out = subprocess.run(
-            ["powershell", "-NoProfile", "-Command",
-             "(Get-Tpm).TpmPresent, (Get-Tpm).TpmReady"],
+            ["powershell", "-NoProfile", "-Command", "(Get-Tpm).TpmPresent, (Get-Tpm).TpmReady"],
             capture_output=True, text=True, timeout=15)
         vals = [v.strip().lower() for v in out.stdout.split()]
-        if "true" in vals[:1] and (len(vals) < 2 or vals[1] != "false"):
-            return "chip", "A hardware security chip (TPM) is guarding this PC's secret."
+        return bool(vals) and vals[0] == "true" and (len(vals) < 2 or vals[1] != "false")
     except Exception:
-        pass
-    return "windows", "No usable security chip, so Windows' own protection is guarding this PC's secret."
+        return False
+
+
+def chip_status() -> Tuple[str, str]:
+    """('windows'|'plain', human text) — what is ACTUALLY protecting the secret.
+
+    The secret is stored with Windows' own per-user protection (DPAPI). Binding it to the
+    security chip itself is a planned step, so the status reports Windows' protection even
+    when a chip is present, rather than claiming protection it isn't using yet.
+    """
+    if not IS_WIN:
+        return "plain", "Not Windows: using a plain test file (never shipped)."
+    if _has_chip():
+        return "windows", "Windows' own protection is guarding this PC's secret (chip binding is planned)."
+    return "windows", "No security chip here, so Windows' own protection is guarding this PC's secret."
 
 
 # ---- store / read this PC's secret --------------------------------------
