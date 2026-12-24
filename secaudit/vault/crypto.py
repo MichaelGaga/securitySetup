@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import hmac
 import json
 import os
 import secrets
@@ -95,10 +96,11 @@ def _norm(code: str) -> bytes:
     return "".join(ch for ch in code.upper() if ch in _B32).encode()
 
 
-def fingerprint(pub: bytes) -> str:
-    """A code both PCs show from the same public key, so the user checks they match
-    before approving. ~70 bits, so a swapped key can't be made to show the same code."""
-    n = int.from_bytes(hashlib.sha256(b"vault-fp" + pub).digest()[:9], "big")
+def fingerprint(pub: bytes, spub: bytes) -> str:
+    """A code both PCs show from the new device's BOTH public keys (sealing and signing),
+    so the user checks they match before approving. ~70 bits, so a swapped key can't be
+    made to show the same code."""
+    n = int.from_bytes(hashlib.sha256(b"vault-fp" + pub + spub).digest()[:9], "big")
     s = _b32(n, 14)
     return "-".join(s[i:i + 4] for i in range(0, 14, 4)).rstrip("-")
 
@@ -129,10 +131,24 @@ def _recovery_keys(code: str, salt: bytes) -> Tuple[X25519PrivateKey, Ed25519Pri
 # ---- the signed device list (roster) ------------------------------------
 
 def _canon(file: Dict) -> bytes:
-    """The parts that must not change without a trusted device's signature."""
+    """The parts that must not change without a trusted device's signature. Includes a
+    commitment to the master key, so the key sealed to the devices can't be swapped out
+    without breaking the signature."""
     members = sorted([[m["id"], m["name"], m["pub"], m["spub"]] for m in file["members"]])
     rec = [file["recovery"]["salt"], file["recovery"]["pub"], file["recovery"]["spub"]]
-    return json.dumps([file["format"], file["gen"], members, rec], separators=(",", ":")).encode()
+    return json.dumps([file["format"], file["gen"], file.get("mk_commit"), members, rec],
+                      separators=(",", ":")).encode()
+
+
+def _commit(master: bytes) -> str:
+    return _b(hashlib.sha256(b"vault-mk" + master).digest())
+
+
+def _check_master(file: Dict, master: bytes) -> None:
+    """After unsealing, make sure the master key is the one the signed list commits to.
+    Stops a swapped file that keeps the signature but re-seals a new master to the devices."""
+    if not hmac.compare_digest(_commit(master), file.get("mk_commit", "")):
+        raise ValueError("This vault's contents don't match its signed device list (tampered).")
 
 
 def _sign_roster(file: Dict, signer_id: str, sign_priv: Ed25519PrivateKey) -> None:
@@ -197,6 +213,7 @@ def new_vault(password: str, device_name: str) -> Tuple[Dict, Dict, bytes, str]:
             "recovery": {"salt": _b(rsalt), "pub": _b(_xpub(rx.public_key())), "spub": _b(_spub(rs.public_key()))},
             "requests": [], "vault": _seal_vault(master, [])}
     _reseal_all(file, master)
+    file["mk_commit"] = _commit(master)
     _sign_roster(file, did, spriv)
     return file, _device_local(xpriv, spriv, password, device_secret), device_secret, recovery
 
@@ -216,7 +233,9 @@ def device_unlock(file: Dict, local: Dict, password: str, device_secret: bytes,
     for m in file["members"]:
         if m["pub"] == mypub:
             verify(file, trusted)
-            return Keys(unseal(xpriv, m["sealed"]), m["id"], xpriv, spriv)
+            master = unseal(xpriv, m["sealed"])
+            _check_master(file, master)
+            return Keys(master, m["id"], xpriv, spriv)
     raise ValueError("This device isn't approved for this vault any more.")
 
 
@@ -225,7 +244,9 @@ def recovery_unlock(file: Dict, code: str) -> Tuple[bytes, Ed25519PrivateKey]:
     if _b(_xpub(rx.public_key())) != file["recovery"]["pub"]:
         raise ValueError("That recovery key is wrong.")
     verify(file, None)                     # recovery is a trust root the user physically holds
-    return unseal(rx, file["recovery"]["sealed"]), rs
+    master = unseal(rx, file["recovery"]["sealed"])
+    _check_master(file, master)
+    return master, rs
 
 
 # ---- the logins inside ---------------------------------------------------
@@ -274,7 +295,9 @@ def finish_join(file: Dict, x_priv: bytes, s_priv: bytes, password: str, device_
     for m in file["members"]:
         if m["pub"] == mypub:
             verify(file, None)             # trust is bootstrapped from the human-confirmed approval
-            keys = Keys(unseal(xpriv, m["sealed"]), m["id"], xpriv, spriv)
+            master = unseal(xpriv, m["sealed"])
+            _check_master(file, master)
+            keys = Keys(master, m["id"], xpriv, spriv)
             return keys, _device_local(xpriv, spriv, password, device_secret)
     raise ValueError("This device hasn't been approved yet.")
 
@@ -300,6 +323,7 @@ def _rotate(file: Dict, keys: Keys) -> None:
     write_logins(file, new_master, read_logins(file, keys.master))
     file["gen"] = int(file["gen"]) + 1
     _reseal_all(file, new_master)
+    file["mk_commit"] = _commit(new_master)
     keys.master = new_master
     _sign_roster(file, keys.my_id, keys.spriv)
 

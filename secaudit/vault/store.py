@@ -18,6 +18,10 @@ from . import crypto, secret
 VAULT_FILE = "vault.secauditvault"
 
 
+class NeedsRecovery(Exception):
+    """This PC can't unlock on its own (its security key is gone). Use the recovery key."""
+
+
 # ---- where things live ---------------------------------------------------
 
 def _local() -> Path:
@@ -111,7 +115,12 @@ def unlock(password: str) -> Session:
     cfg = get_config()
     sync_dir = cfg["sync_dir"]
     file = _read_file(sync_dir)
-    sec = secret.load()
+    try:
+        sec = secret.load()
+    except Exception:
+        # the chip key can be wiped by a BIOS update or a Windows reset
+        raise NeedsRecovery("This PC's security key is gone (a BIOS or Windows update can clear it). "
+                            "Open the vault with your recovery key to set this PC up again.")
     if sec is None:
         raise ValueError("This PC isn't set up for the vault yet.")
     keys = crypto.device_unlock(file, _keyblob(), password, sec, _get_trusted())
@@ -133,11 +142,11 @@ def start_join(sync_dir: str, device_name: str) -> str:
     _local().joinpath("pending.json").write_text(json.dumps(
         {"req_id": request["req_id"], "x": crypto._b(xp), "s": crypto._b(sp),
          "secret": crypto._b(sec), "name": device_name, "sync_dir": sync_dir}))
-    return crypto.fingerprint(crypto._ub(request["pub"]))
+    return crypto.fingerprint(crypto._ub(request["pub"]), crypto._ub(request["spub"]))
 
 
 def pending_requests(session: Session) -> List[Dict]:
-    return [{"req_id": r["req_id"], "name": r["name"], "fingerprint": crypto.fingerprint(crypto._ub(r["pub"]))}
+    return [{"req_id": r["req_id"], "name": r["name"], "fingerprint": crypto.fingerprint(crypto._ub(r["pub"]), crypto._ub(r["spub"]))}
             for r in session.file.get("requests", [])]
 
 

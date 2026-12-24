@@ -122,11 +122,30 @@ def test_tampered_roster_without_resign_is_rejected():
 
 # ---- approval, fingerprint, join private key -----------------------------
 
-def test_fingerprint_is_strong_and_unique():
-    a = c.request_join("A")[0]["pub"]; b = c.request_join("B")[0]["pub"]
-    fa = c.fingerprint(c._ub(a))
+def test_fingerprint_is_strong_and_covers_both_keys():
+    ra = c.request_join("A")[0]; rb = c.request_join("B")[0]
+    fp = lambda r: c.fingerprint(c._ub(r["pub"]), c._ub(r["spub"]))
+    fa = fp(ra)
     assert len("".join(ch for ch in fa if ch != "-")) >= 13
-    assert fa != c.fingerprint(c._ub(b)) and fa == c.fingerprint(c._ub(a))
+    assert fa != fp(rb) and fa == fp(ra)
+    # swapping ONLY the signing key must change the code, or a swapped signer slips through
+    swapped = dict(ra); swapped["spub"] = rb["spub"]
+    assert fp(swapped) != fa
+
+
+def test_master_swap_is_rejected():
+    # Attacker keeps the signed device list and signature, but re-seals a NEW master to the
+    # listed public keys and re-encrypts the vault. The master no longer matches the signed
+    # commitment, so it's refused.
+    file, local, secret, _, trusted = fresh()
+    evil = copy.deepcopy(file)
+    em = bytes(range(32))
+    c._reseal_all(evil, em)
+    c.write_logins(evil, em, [])
+    try:
+        c.device_unlock(evil, local, PW, secret, trusted); assert False
+    except ValueError:
+        pass
 
 
 def test_request_has_no_private_keys():
