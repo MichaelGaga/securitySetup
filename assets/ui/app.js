@@ -657,6 +657,19 @@ function setModel(json) {
   guideTick();
 }
 
+/* ---------------------------------------------------------- updates --- */
+/* Kept apart from scanning: this only asks for the newest version number, and installs it when Update now is pressed. */
+function showUpdate(json) {
+  const u = JSON.parse(json), box = $('update');
+  box.hidden = !u.text;
+  box.innerHTML = u.text ? `<span>${esc(u.text)}</span>${u.later ? `<button class="btn small" id="updLater">${esc(u.later)}</button>` : ''}${u.go ? `<button class="btn small pri" id="updGo">${esc(u.go)}</button>` : ''}` : '';
+  if (u.later) $('updLater').onclick = () => { box.hidden = true; };
+  if (u.go) $('updGo').onclick = () => updates.updateNow();
+  if (u.text && !updateShown) $('main').scrollTop = 0;
+  updateShown = !!u.text;
+}
+let updates = null, updateShown = false;
+
 /* ----------------------------------------------------------- start --- */
 $('logo').innerHTML = logo();
 $('wave').innerHTML = wave();
@@ -669,5 +682,10 @@ if (window.qt && window.QWebChannel) {
     api.finished.connect((msg) => { scan = null; justDone = msg; render(); setTimeout(() => { justDone = ''; if (page === 'overview') render(); }, 12000); });
     api.toast.connect(toast);
     api.getModel(setModel);
+    updates = ch.objects.updates;
+    updates.changed.connect(showUpdate);
+    updates.pressGo.connect(() => $('updGo').click());
+    $('updateBtn').onclick = () => { updateShown = false; updates.check(); };
+    updates.opened();
   });
 }

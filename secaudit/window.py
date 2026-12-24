@@ -11,6 +11,7 @@ from . import APP_NAME
 from .bridge import Bridge
 from .paths import resource
 from .store import Store
+from .update_link import UpdateLink
 
 
 class Window(QMainWindow):
@@ -27,6 +28,8 @@ class Window(QMainWindow):
         self.bridge = Bridge(store, self)
         self.channel = QWebChannel(self.view.page())
         self.channel.registerObject("bridge", self.bridge)
+        self.updates = UpdateLink(self, lambda: self.bridge.busy)   # kept apart from the scanning side
+        self.channel.registerObject("updates", self.updates)
         self.view.page().setWebChannel(self.channel)
         self.view.setContextMenuPolicy(self.view.contextMenuPolicy().NoContextMenu)
         self.setCentralWidget(self.view)

@@ -132,3 +132,21 @@ jobs:
           $date = Get-Date -Format "dd-MMM-yyyy"
           gh release delete latest --yes --cleanup-tag 2>$null
           gh release create latest dist\Security-Audit-Setup.exe dist\Security-Audit-Pentest-Setup.exe Security-Audit-Windows.zip --title "Security Audit $ver - built $date" --notes "Threat Detection is included in the main app. Run a new scan to review signs of mining, data collection, suspicious startup tasks, unusual connections and other activity. Matches need review and the checks can miss hidden activity.`n`nSecurity-Audit-Setup.exe installs it on this PC with a Start menu shortcut, an optional desktop icon and an uninstaller (Settings > Apps). Security-Audit-Windows.zip is the portable copy: unzip and run Security Audit.exe, or copy the folder to a USB stick to audit several PCs, and results collect in its Audit data folder.`n`nSecurity-Audit-Pentest-Setup.exe is an optional add-on. Install it and open the app to get a Pentest tab that actively checks for weak setups on your network (open admin pages, old encryption, anonymous file access). It changes nothing, tries no passwords and breaks into nothing, and asks you to confirm you own or have permission for the network first. Uninstall it (Settings > Apps) to hide the tab again."
+
+      # The app's own updater reads this release. The code stays in this private repo: only the
+      # finished downloads go across. Needs the INSTALLERS_TOKEN secret (write access to app-installers only).
+      - name: Put the downloads on the public app-installers repo
+        env:
+          GH_TOKEN: ${{ secrets.INSTALLERS_TOKEN }}
+        run: |
+          if (-not $env:GH_TOKEN) { "::warning::No INSTALLERS_TOKEN secret yet, so the public download wasn't updated."; exit 0 }
+          $repo = "MichaelGaga/app-installers"
+          $ver = (Select-String -Path secaudit\__init__.py -Pattern '__version__ = "([^"]+)"').Matches[0].Groups[1].Value
+          $date = Get-Date -Format "dd-MMM-yyyy"
+          $files = @("dist\Security-Audit-Setup.exe", "Security-Audit-Windows.zip")
+          gh release delete security-audit --repo $repo --yes --cleanup-tag 2>$null
+          gh release create security-audit $files --repo $repo --title "Security Audit $ver - built $date" --notes "Security-Audit-Setup.exe installs Security Audit on this PC. The zip is the same app with no installer: unzip it and run Security Audit.exe. Security Audit checks here for new versions and updates itself when you press Update now."
+          if ($LASTEXITCODE -ne 0) { throw "Couldn't publish to $repo" }
+          $left = gh release view security-audit --repo $repo --json assets | ConvertFrom-Json
+          if ($left.assets.Count -ne $files.Count) { throw "The public release is missing files" }
+          "Published Security Audit $ver to $repo"

@@ -17,6 +17,9 @@ A Windows app that checks a PC, the network it's on, and a business's email and 
 
 It only reads. It never changes a setting, never tries passwords and never attacks anything. Only scan networks you own or have permission to check.
 
+## Updates
+Security Audit looks for a newer version when it opens, and installs it only when you press **Update now**. Results and settings are kept. **Check for updates** is at the bottom left. This is separate from scanning: it asks GitHub for the newest version number and sends nothing about the PC or its audits.
+
 ## Several PCs
 Use the portable zip for this. Copy the whole folder to a USB stick and run it on each PC. Results collect in the stick's `Audit data` folder, and each PC shows up as a device.
 

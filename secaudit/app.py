@@ -153,7 +153,15 @@ def selftest() -> int:
             win.view.page().runJavaScript(f"guideOn=false;go('{p}')")
             wait(lambda: False, 2.5)  # let the animations finish
             win.view.grab().save(str(shots / f"{p}.png"))
-        lines.append("Screens drew: OK")
+        from . import updater
+        win.view.page().runJavaScript("go('overview')")
+        win.updates._on_checked(updater.Release("9.9.9", updater.DOWNLOADS + "x.exe", 1), True)
+        bar = {}
+        wait(lambda: False, 1.5)
+        win.view.page().runJavaScript("$('update').hidden ? '' : $('update').innerText", 0, lambda r: bar.__setitem__("t", r))
+        assert wait(lambda: "t" in bar, 10) and "9.9.9" in bar["t"] and "Update now" in bar["t"], f"update bar didn't show: {bar}"
+        win.view.grab().save(str(shots / "update.png"))
+        lines.append("Screens drew: OK, update bar too")
         win.close()
         lines.insert(0, "SELFTEST OK")
         code = 0

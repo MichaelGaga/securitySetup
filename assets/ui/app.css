@@ -32,9 +32,14 @@ nav.side{width:280px;flex:0 0 280px;background:var(--side);border-right:1px soli
 .auditing:hover{background:#e2eafc}
 .auditing .who{font-size:18px;font-weight:600;color:var(--ink);margin-top:8px}
 .auditing .sub{font-size:13px;color:var(--muted);margin-top:4px}
-.side-links{display:flex;gap:14px;padding:12px 6px 0;font-size:13px}
+.side-links{display:flex;flex-wrap:wrap;gap:10px 14px;padding:12px 6px 0;font-size:13px}
 .side-links button{all:unset;cursor:pointer;color:var(--blue);font-weight:600}
 .side-links button:hover{text-decoration:underline}
+
+/* update bar */
+.update{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:0 0 22px;padding:12px 14px 12px 20px;border:1px solid var(--line);border-left:4px solid var(--blue);background:var(--low-bg);color:var(--ink);font-weight:600;animation:rise .35s ease both}
+.update[hidden]{display:none}
+.update span{flex:1;min-width:240px}
 
 /* main */
 main{flex:1;min-width:0;overflow:auto;padding:30px 40px 40px}
