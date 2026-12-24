@@ -48,9 +48,27 @@ function toast(msg) {
 
 /* ---- talking to Python ------------------------------------------------ */
 function call(method, arg, cb) {
-  if (DEMO) { return; }
+  if (DEMO) { return demoCall(method, arg, cb); }
   if (arg === undefined) api[method]((r) => cb && cb(JSON.parse(r)));
   else api[method](arg, (r) => cb && cb(JSON.parse(r)));
+}
+
+/* Canned answers so the real screens are clickable in a plain browser (no Python). */
+function demoCall(method, arg, cb) {
+  const rand = () => { const a = 'abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789!@#$%&*'; let s = ''; for (let i = 0; i < gen.length; i++) s += a[Math.floor(Math.random() * a.length)]; return s; };
+  const CODE = 'K7PM-4QX9-2WVB-8HRC-5NTD-6YFG-3JKL-9ZQW';
+  const R = {
+    createVault: {ok: true, recovery: CODE}, unlock: {ok: true}, lock: {ok: true},
+    logins: {ok: true, logins: DEMO_DATA.logins}, saveLogin: {ok: true, id: 'new'}, deleteLogin: {ok: true},
+    generate: {ok: true, password: rand()}, copy: {ok: true},
+    devices: {ok: true, devices: DEMO_DATA.devices}, removeDevice: {ok: true}, rotateRecovery: {ok: true, recovery: CODE},
+    pending: {ok: true, requests: [{req_id: 'r1', name: "Mike's laptop", fingerprint: 'KP7M-9QX2-4VBN'}]},
+    approve: {ok: true, vaultCode: 'T4HM-8KPQ-2WZX'},
+    startJoin: {ok: true, fingerprint: 'KP7M-9QX2-4VBN'}, finishJoin: {ok: true},
+    recoveryPreview: {ok: true, devices: ["Mike's studio PC", "Mike's laptop"]}, recover: {ok: true},
+    chooseFolder: {ok: true, path: 'C:\\Users\\Mike\\Google Drive\\Vault'}, openSyncFolder: {ok: true}, openVault: {ok: true},
+  };
+  if (cb) setTimeout(() => cb(R[method] || {ok: true}), 10);
 }
 
 function refresh() {
@@ -217,7 +235,6 @@ function wireDetail(m, cur) {
   q('[data-act=c-eye]') && (q('[data-act=c-eye]').onclick = () => { reveal[cur.id] = !reveal[cur.id]; renderPasswords(m, byId('q').value); });
   byId('d-edit').onclick = () => editModal(cur);
   byId('d-del').onclick = () => {
-    if (DEMO) return;
     call('deleteLogin', cur.id, (r) => { if (!r.ok) return toast(r.error); sel = null; loadLogins(() => renderPage()); });
   };
 }
@@ -255,7 +272,7 @@ function renderGenerator(m) {
         ${tog('upper', 'A-Z')}${tog('lower', 'a-z')}${tog('digits', '0-9')}${tog('symbols', '!@#$')}
       </div>
     </div>`;
-  const redo = () => { if (DEMO) return; call('generate', JSON.stringify(gen), (r) => r.ok && (byId('gval').textContent = r.password)); };
+  const redo = () => { call('generate', JSON.stringify(gen), (r) => r.ok && (byId('gval').textContent = r.password)); };
   byId('glen').oninput = (e) => { gen.length = +e.target.value; byId('gnum').textContent = gen.length; redo(); };
   m.querySelectorAll('[data-tog]').forEach(c => c.onchange = (e) => { gen[e.target.dataset.tog] = e.target.checked; redo(); });
   byId('gnew').onclick = redo;
@@ -329,7 +346,6 @@ function renderSecurity(m) {
       <div class="note">${svg('warn')}<div>A new recovery key replaces the old one and changes the vault's key. Make one if you think the printed key was seen.</div></div>
     </div>`;
   byId('newrec').onclick = () => {
-    if (DEMO) return;
     openModal('Make a new recovery key?', `<p class="lede">This replaces your current recovery key. The old one stops working.</p>
       <div class="btns"><button class="btn pri" id="y">Make one</button><button class="btn" id="n">Cancel</button></div>`);
     byId('n').onclick = closeModal;
@@ -471,7 +487,13 @@ window.shot = function (name) {
   renderShell();
 };
 
-/* ---- boot (live mode) ------------------------------------------------- */
+/* ---- boot ------------------------------------------------------------- */
 if (window.qt && window.QWebChannel) {
   new QWebChannel(qt.webChannelTransport, (ch) => { api = ch.objects.bridge; refresh(); });
+} else {
+  // Plain browser (the shareable preview): no Python, so run on demo answers.
+  DEMO = true;
+  S = {device_name: "Mike's studio PC", sync_dir: DEMO_DATA.sync, chip: 'chip', version: '1.2.0'};
+  cache = DEMO_DATA.logins.slice();
+  renderWelcome();
 }

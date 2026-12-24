@@ -42,10 +42,21 @@ def _shots(out_dir: str) -> int:
 
     screens = ["welcome", "create", "recovery", "unlock", "passwords", "detail",
                "generator", "devices", "sync", "security", "join", "recover"]
+    blank = []
     for name in screens:
         win.view.page().runJavaScript(f"window.shot('{name}')")
         wait(lambda: False, 1.2)
-        win.view.grab().save(str(out / f"{name}.png"))
+        pix = win.view.grab()
+        pix.save(str(out / f"{name}.png"))
+        from PySide6.QtCore import Qt as _Qt
+        small = pix.toImage().scaled(96, 60, _Qt.IgnoreAspectRatio, _Qt.SmoothTransformation)
+        seen = {int(small.pixel(x, y)) for x in range(small.width()) for y in range(small.height())}
+        if len(seen) < 12:                      # a truly blank (all-white) grab has 1-2
+            blank.append(name)
+    if blank:
+        print(f"SHOTS FAILED: these screens came out blank: {', '.join(blank)}")
+        win.close()
+        return 1
     print(f"SHOTS OK: {len(screens)} screens -> {out}")
     win.close()
     return 0
