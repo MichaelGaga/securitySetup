@@ -56,6 +56,10 @@ Name: "desktopicon"; Description: "Put a {#AppName} icon on the desktop"; GroupD
 [Files]
 Source: "..\dist\Security Audit\*"; DestDir: "{app}"; Excludes: "Audit data\*"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "installed.txt"; DestDir: "{app}"; Flags: ignoreversion
+#ifdef TestBuild
+; Marks this as the separate Vault test build, so the app labels its title bar.
+Source: "vault-test.txt"; DestDir: "{app}"; Flags: ignoreversion
+#endif
 
 [Icons]
 Name: "{autoprograms}\{#AppName}"; Filename: "{app}\Security Audit.exe"

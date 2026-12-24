@@ -95,7 +95,7 @@ jobs:
           $ver = (Select-String -Path secaudit\__init__.py -Pattern '__version__ = "([^"]+)"').Matches[0].Groups[1].Value
           $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
           if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress | Out-Null }
-          & $iscc /Q "/DAppVersion=$ver-vault-test" "/DAppId={{761698E4-9090-4512-BADD-569766E08164}" "/DAppName=Security Audit (Vault Test)" "/DDirName=Security Audit Vault Test" "/DOutputBase=Security-Audit-Vault-Test-Setup" installer\SecurityAudit.iss
+          & $iscc /Q "/DTestBuild=1" "/DAppVersion=$ver-vault-test" "/DAppId={{761698E4-9090-4512-BADD-569766E08164}" "/DAppName=Security Audit (Vault Test)" "/DDirName=Security Audit Vault Test" "/DOutputBase=Security-Audit-Vault-Test-Setup" installer\SecurityAudit.iss
           if ($LASTEXITCODE -ne 0) { throw "Installer build failed" }
           Get-Item dist\Security-Audit-Vault-Test-Setup.exe | Select-Object Name, Length
 
