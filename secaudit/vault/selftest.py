@@ -43,9 +43,9 @@ def main() -> int:
         assert len(sec) == 32
         if secret.IS_WIN:
             assert sec not in raw, "device secret isn't protected at rest"
-            lines.append(f"Device secret at rest: {len(raw)} bytes wrapped by {kind}, not the raw 32")
+            lines.append(f"Device secret at rest: {len(raw)} bytes wrapped by '{secret.method_of()}', not the raw 32")
         else:
-            lines.append("Device secret at rest: plain dev file (Windows wraps it with DPAPI)")
+            lines.append("Device secret at rest: plain dev file (Windows wraps it with the chip or DPAPI)")
 
         # the scrambled file must hold no readable login
         blob = (store._vault_path(sync)).read_bytes()
