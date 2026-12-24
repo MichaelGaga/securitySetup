@@ -371,6 +371,21 @@ def merge_logins(a: List[Dict], b: List[Dict]) -> List[Dict]:
     return list(out.values())
 
 
+def merge_requests(file_a: Dict, file_b: Dict, members: List[Dict]) -> List[Dict]:
+    """Keep join requests from BOTH copies (so a request posted on one PC isn't wiped when
+    the other PC saves), dropping any whose device is already a member (already approved)."""
+    member_pubs = {m["pub"] for m in members}
+    seen, out = set(), []
+    for f in (file_a, file_b):
+        for r in (f.get("requests") or []):
+            rid = r.get("req_id")
+            if rid in seen or r.get("pub") in member_pubs:
+                continue
+            seen.add(rid)
+            out.append(r)
+    return out
+
+
 def reconcile(current_file: Dict, keys: Keys, remote_file: Dict, remote_master: bytes,
               trusted: Optional[Dict]) -> Dict:
     """Combine my copy with a remote copy, losing no logins and keeping the newer, TRUSTED
@@ -386,6 +401,7 @@ def reconcile(current_file: Dict, keys: Keys, remote_file: Dict, remote_master: 
         base, master = current_file, keys.master
     out = json.loads(json.dumps(base))
     write_logins(out, master, merged)
+    out["requests"] = merge_requests(current_file, remote_file, out["members"])
     return out
 
 

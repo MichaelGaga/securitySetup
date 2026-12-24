@@ -64,6 +64,19 @@ def _write_file(sync_dir: str, file: Dict) -> None:
     os.replace(tmp, p)                 # atomic: a half-written file never reaches Drive
 
 
+def _write_keeping_requests(sync_dir: str, file: Dict) -> None:
+    """Write, but first fold in any join requests the file on disk has that this copy
+    doesn't, so a request posted on another PC isn't wiped. The caller has already pulled,
+    so this copy's logins and generation are at least as new as the disk's."""
+    try:
+        disk = _read_file(sync_dir)
+    except FileNotFoundError:
+        disk = None
+    if disk is not None:
+        file["requests"] = crypto.merge_requests(file, disk, file["members"])
+    _write_file(sync_dir, file)
+
+
 # the password is kept for the life of a session, to re-open a freshly pulled remote copy
 _SESSION_PW: Optional[str] = None
 
@@ -84,7 +97,7 @@ class Session:
         """Pull anyone else's changes first, merge, then write."""
         self._pull()
         crypto.write_logins(self.file, self.keys.master, crypto.merge_logins(self._all(), logins))
-        _write_file(self.sync_dir, self.file)
+        _write_keeping_requests(self.sync_dir, self.file)
 
     def _pull(self) -> None:
         try:
@@ -102,13 +115,46 @@ class Session:
 
 def create_vault(password: str, device_name: str, sync_dir: str) -> str:
     """Make a new vault in the sync folder. Returns the recovery key (show once)."""
+    if _vault_path(sync_dir).exists():
+        raise ValueError("A vault already exists in this folder. To use it on this PC, "
+                         "choose \u201cAdd this PC to a vault I already have\u201d, or open it "
+                         "with your recovery key \u2014 don't start a new one here, or the "
+                         "old one is replaced.")
     file, local, sec, recovery = crypto.new_vault(password, device_name)
     secret.save(sec)
     _keyblob_path().write_text(json.dumps(local))
     _set_config({"sync_dir": sync_dir, "device_name": device_name})
     _set_trusted(crypto.trust_from(file))
     _write_file(sync_dir, file)
+    global _SESSION_PW
+    _SESSION_PW = password
     return recovery
+
+
+# ---- the new PC's pending join, kept encrypted until the join finishes ----
+# pending holds this PC's brand-new private keys, so it's wrapped by the chip/Windows
+# exactly like device.secret, never left as plain text.
+
+def _save_pending(d: Dict) -> None:
+    secret.save(json.dumps(d).encode(), name="pending.enc")
+
+def _load_pending() -> Dict:
+    raw = secret.load("pending.enc")
+    if raw is None:
+        raise ValueError("No join is in progress on this PC.")
+    return json.loads(raw.decode())
+
+def _clear_pending() -> None:
+    secret.forget("pending.enc")
+
+def is_joining() -> bool:
+    return (_local() / "pending.enc").exists()
+
+
+def lock() -> None:
+    """Forget the session password this process kept for re-opening pulled copies."""
+    global _SESSION_PW
+    _SESSION_PW = None
 
 
 def unlock(password: str) -> Session:
@@ -138,14 +184,14 @@ def start_join(sync_dir: str, device_name: str) -> str:
     file = _read_file(sync_dir)
     request, xp, sp, sec = crypto.request_join(device_name)
     file.setdefault("requests", []).append(request)
-    _write_file(sync_dir, file)
-    _local().joinpath("pending.json").write_text(json.dumps(
-        {"req_id": request["req_id"], "x": crypto._b(xp), "s": crypto._b(sp),
-         "secret": crypto._b(sec), "name": device_name, "sync_dir": sync_dir}))
+    _write_keeping_requests(sync_dir, file)
+    _save_pending({"req_id": request["req_id"], "x": crypto._b(xp), "s": crypto._b(sp),
+                   "secret": crypto._b(sec), "name": device_name, "sync_dir": sync_dir})
     return crypto.fingerprint(crypto._ub(request["pub"]), crypto._ub(request["spub"]))
 
 
 def pending_requests(session: Session) -> List[Dict]:
+    session._pull()                      # read the latest file so a just-posted request shows
     return [{"req_id": r["req_id"], "name": r["name"], "fingerprint": crypto.fingerprint(crypto._ub(r["pub"]), crypto._ub(r["spub"]))}
             for r in session.file.get("requests", [])]
 
@@ -153,10 +199,11 @@ def pending_requests(session: Session) -> List[Dict]:
 def approve(session: Session, req_id: str) -> str:
     """On an unlocked PC, after the user confirms the fingerprint matches. Returns the vault
     code for the person to read out to the new PC, so it confirms it's joining this vault."""
+    session._pull()                      # don't drop logins or requests another PC just saved
     req = next(r for r in session.file.get("requests", []) if r["req_id"] == req_id)
     crypto.approve_join(session.file, session.keys, req)
     _set_trusted(crypto.trust_from(session.file))
-    _write_file(session.sync_dir, session.file)
+    _write_keeping_requests(session.sync_dir, session.file)
     return crypto.vault_fingerprint(session.file)
 
 
@@ -167,7 +214,7 @@ def _norm_code(s: str) -> str:
 def finish_join(password: str, vault_code: str) -> Session:
     """On the new PC once it's been approved. vault_code is what the approving PC showed;
     confirming it means this PC is joining the same vault, not a swapped file."""
-    pend = json.loads(_local().joinpath("pending.json").read_text())
+    pend = _load_pending()
     file = _read_file(pend["sync_dir"])
     if _norm_code(crypto.vault_fingerprint(file)) != _norm_code(vault_code):
         raise ValueError("The vault code doesn't match the one on your other PC. "
@@ -178,7 +225,7 @@ def finish_join(password: str, vault_code: str) -> Session:
     _keyblob_path().write_text(json.dumps(local))
     _set_config({"sync_dir": pend["sync_dir"], "device_name": pend["name"]})
     _set_trusted(crypto.trust_from(file))
-    _local().joinpath("pending.json").unlink(missing_ok=True)
+    _clear_pending()
     global _SESSION_PW
     _SESSION_PW = password
     return Session(keys, file, pend["sync_dir"])
@@ -203,22 +250,24 @@ def recover(recovery_key: str, password: str, device_name: str, sync_dir: str) -
     _keyblob_path().write_text(json.dumps(local))
     _set_config({"sync_dir": sync_dir, "device_name": device_name})
     _set_trusted(crypto.trust_from(file))
-    _write_file(sync_dir, file)
+    _write_keeping_requests(sync_dir, file)
     global _SESSION_PW
     _SESSION_PW = password
     return Session(keys, file, sync_dir)
 
 
 def remove_device(session: Session, device_id: str) -> None:
+    session._pull()                      # don't drop logins another PC just saved
     crypto.remove_device(session.file, session.keys, device_id)
     _set_trusted(crypto.trust_from(session.file))
-    _write_file(session.sync_dir, session.file)
+    _write_keeping_requests(session.sync_dir, session.file)
 
 
 def rotate_recovery(session: Session) -> str:
+    session._pull()                      # don't drop logins another PC just saved
     code = crypto.new_recovery_key(session.file, session.keys)
     _set_trusted(crypto.trust_from(session.file))
-    _write_file(session.sync_dir, session.file)
+    _write_keeping_requests(session.sync_dir, session.file)
     return code
 
 

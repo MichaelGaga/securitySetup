@@ -107,6 +107,7 @@ function renderCreate() {
     <label class="f"><span class="lab">Where to keep the vault file</span>
       <div class="row"><input id="sync_dir" placeholder="Your Google Drive folder" readonly><button class="btn" id="pick" type="button">Choose…</button></div>
       <p class="hint">Point this at a folder Google Drive syncs, and your other PCs see the same vault.</p></label>
+    ${driveNote()}<div id="drivewarn"></div>
     <div class="btns"><button class="btn pri" id="go">Create vault</button><button class="btn" data-go="welcome">Back</button></div>`);
   wirePick();
   byId('go').onclick = () => {
@@ -361,6 +362,7 @@ function renderJoin() {
     ${field('device_name', 'A name for this PC', 'e.g. Mike\'s laptop', deviceGuess())}
     <label class="f"><span class="lab">The vault folder</span>
       <div class="row"><input id="sync_dir" placeholder="Your Google Drive folder" readonly><button class="btn" id="pick" type="button">Choose…</button></div></label>
+    ${driveNote()}<div id="drivewarn"></div>
     <div class="btns"><button class="btn pri" id="go">Ask to join</button><button class="btn" data-go="welcome">Back</button></div>`);
   wirePick();
   byId('go').onclick = () => {
@@ -395,6 +397,7 @@ function renderRecover(msg) {
     ${field('key', 'Recovery key', 'XXXXX-XXXXX-XXXXX-…', '')}
     <label class="f"><span class="lab">The vault folder</span>
       <div class="row"><input id="sync_dir" placeholder="Your Google Drive folder" readonly><button class="btn" id="pick" type="button">Choose…</button></div></label>
+    ${driveNote()}<div id="drivewarn"></div>
     <div class="btns"><button class="btn pri" id="go">Open vault</button><button class="btn" data-go="welcome">Back</button></div>`);
   wirePick();
   byId('go').onclick = () => {
@@ -438,7 +441,19 @@ function formShell(title, lede, body) {
 }
 function showErr(msg) { const e = byId('err'); if (e) e.innerHTML = `<div class="err">${esc(msg)}</div>`; }
 function deviceGuess() { return (DEMO ? 'Mike\'s studio PC' : ''); }
-function wirePick() { const b = byId('pick'); if (b) b.onclick = () => call('chooseFolder', undefined, (r) => { if (r.ok && r.path) byId('sync_dir').value = r.path; }); }
+function driveNote() {
+  return `<div class="note">${svg('cloud')}<div>Google Drive for Desktop must be installed and syncing the folder you pick, or your other PCs won't see this vault. Point it at a folder inside your Google Drive.</div></div>`;
+}
+function wirePick() {
+  const b = byId('pick'); if (!b) return;
+  b.onclick = () => call('chooseFolder', undefined, (r) => {
+    if (!r.ok || !r.path) return;
+    byId('sync_dir').value = r.path;
+    const warn = byId('drivewarn');
+    if (warn) warn.innerHTML = /drive/i.test(r.path) ? '' :
+      `<div class="note" style="margin-top:10px">${svg('warn')}<div>That folder doesn't look like a Google Drive folder. If it isn't the one Drive syncs, your other PCs won't see the vault.</div></div>`;
+  });
+}
 function openModal(title, body) {
   let v = document.getElementById('veil');
   if (!v) { v = document.createElement('div'); v.id = 'veil'; v.className = 'veil'; document.body.appendChild(v); }
@@ -489,7 +504,11 @@ window.shot = function (name) {
 
 /* ---- boot ------------------------------------------------------------- */
 if (window.qt && window.QWebChannel) {
-  new QWebChannel(qt.webChannelTransport, (ch) => { api = ch.objects.bridge; refresh(); });
+  new QWebChannel(qt.webChannelTransport, (ch) => {
+    api = ch.objects.bridge;
+    if (api.locked) api.locked.connect(() => { toast('Locked after 5 minutes idle'); refresh(); });
+    refresh();
+  });
 } else {
   // Plain browser (the shareable preview): no Python, so run on demo answers.
   DEMO = true;

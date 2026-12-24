@@ -31,7 +31,7 @@ jobs:
       - name: Lock tests
         env:
           QT_QPA_PLATFORM: offscreen
-        run: python -m pytest tests/test_vault_crypto.py -q
+        run: python -m pytest tests/test_vault_crypto.py tests/test_vault_store.py -q
 
       - name: Prove the vault storage on this Windows PC
         run: python -m secaudit.vault.selftest
