@@ -10,7 +10,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write           # to publish the test installer on the vault-test pre-release
 
 jobs:
   vault:
@@ -77,3 +77,22 @@ jobs:
           name: vault-test-build
           path: Vault-TEST-build.zip
           if-no-files-found: ignore
+
+      # A real one-click installer, built as a SEPARATE app (own id, name, folder) so it
+      # installs alongside the real Security Audit and never touches it.
+      - name: Build the test installer
+        run: |
+          $ver = (Select-String -Path secaudit\__init__.py -Pattern '__version__ = "([^"]+)"').Matches[0].Groups[1].Value
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress | Out-Null }
+          & $iscc /Q "/DAppVersion=$ver-vault-test" "/DAppId={{761698E4-9090-4512-BADD-569766E08164}" "/DAppName=Security Audit (Vault Test)" "/DDirName=Security Audit Vault Test" "/DOutputBase=Security-Audit-Vault-Test-Setup" installer\SecurityAudit.iss
+          if ($LASTEXITCODE -ne 0) { throw "Installer build failed" }
+          Get-Item dist\Security-Audit-Vault-Test-Setup.exe | Select-Object Name, Length
+
+      - name: Put the installer on the vault-test pre-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $date = Get-Date -Format "dd-MMM-yyyy"
+          gh release delete vault-test --yes --cleanup-tag 2>$null
+          gh release create vault-test dist\Security-Audit-Vault-Test-Setup.exe --prerelease --target vault --title "Vault test build - $date" --notes "TEST BUILD of the Vault password manager, from the vault branch. It installs as a separate app alongside your real Security Audit (own folder, own Start-menu entry), so it won't touch your working copy. After installing, open Security Audit (Vault Test) and press Open Vault. Use made-up logins only for now. Remove it any time from Settings > Apps > Security Audit (Vault Test). This is not a release; the real app on the Latest release is unchanged."
