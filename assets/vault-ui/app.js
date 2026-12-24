@@ -38,7 +38,7 @@ const ICONS = {
   back: '<path d="M15 6l-6 6 6 6"/>',
 };
 const svg = (name, cls = 'ic') => `<svg class="${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name] || ''}</svg>`;
-const MARK = `<svg class="mark" viewBox="0 0 48 48" fill="none" aria-hidden="true"><path d="M24 4l16 6v11c0 10-6.8 16.6-16 18-9.2-1.4-16-8-16-18V10l16-6z" fill="#0c7a66"/><path d="M17 24l5 5 10-11" stroke="#fff" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+const MARK = `<svg class="mark" viewBox="0 0 48 48" fill="none" aria-hidden="true"><path d="M24 4l16 6v11c0 10-6.8 16.6-16 18-9.2-1.4-16-8-16-18V10l16-6z" fill="#1550e8"/><path d="M17 24l5 5 10-11" stroke="#fff" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 
 function toast(msg) {
   const t = document.getElementById('toast');
@@ -267,7 +267,7 @@ function renderGenerator(m) {
       <div class="out"><span class="val" id="gval">${esc(DEMO ? DEMO_DATA.gen : "")}</span>
         <button class="iconbtn" id="gnew" title="New">${svg('gen')}</button>
         <button class="iconbtn" id="gcopy" title="Copy">${svg('copy')}</button></div>
-      <div class="slider"><span class="lab mono" style="color:var(--teal)">Length</span>
+      <div class="slider"><span class="lab mono" style="color:var(--blue)">Length</span>
         <input type="range" id="glen" min="8" max="48" value="${gen.length}"><span class="num" id="gnum">${gen.length}</span></div>
       <div class="toggles">
         ${tog('upper', 'A-Z')}${tog('lower', 'a-z')}${tog('digits', '0-9')}${tog('symbols', '!@#$')}
@@ -289,7 +289,7 @@ function renderDevices(m) {
       <div class="btns"><button class="btn pri" id="pending">Approve a new PC</button></div></div>
       <div class="maxw">${list.map(d => `<div class="card">${svg('laptop')}<div class="grow"><div class="t">${esc(d.name)}</div><div class="s">${d.this ? 'This PC' : 'Can open the vault'}</div></div>
         ${d.this ? '<span class="tag-this">This PC</span>' : `<button class="btn sm danger" data-rm="${esc(d.id)}">Remove</button>`}</div>`).join('')}
-      <div class="note" style="margin-top:14px">${svg('shield')}<div>Removing a PC changes the vault's key, so a stolen copy of the file can't be opened with that PC afterwards.</div></div></div>`;
+      <div class="note" style="margin-top:14px">${svg('shield')}<div>Removing a PC changes the vault's key, so it can't open anything you save from then on. A copy it already had still opens, so change the passwords that matter.</div></div></div>`;
     m.querySelectorAll('[data-rm]').forEach(b => b.onclick = () => {
       if (DEMO) return;
       call('removeDevice', b.dataset.rm, (r) => { if (!r.ok) return toast(r.error); call('devices', undefined, (x) => load(x.devices)); });
@@ -464,7 +464,7 @@ function closeModal() { const v = document.getElementById('veil'); if (v) v.remo
 
 document.addEventListener('click', (e) => {
   const g = e.target.closest('[data-go]'); if (g) handleGo(g.dataset.go);
-  const n = e.target.closest('[data-page]'); if (n) { const p = n.dataset.page; if (p === 'lock') { if (!DEMO) call('lock', undefined, refresh); } else { page = p; sel = null; renderPage(); } }
+  const n = e.target.closest('[data-page]'); if (n) { const p = n.dataset.page; if (p === 'lock') { if (!DEMO) call('lock', undefined, refresh); } else { page = p; sel = null; document.querySelectorAll('.nav').forEach(b => b.classList.toggle('on', b.dataset.page === page)); renderPage(); } }
 });
 function handleGo(where) {
   if (where === 'welcome') return renderWelcome();
