@@ -46,7 +46,9 @@ jobs:
           Get-Content "$env:SECAUDIT_SELFTEST_DIR\selftest.txt" -ErrorAction SilentlyContinue
           if ($p.ExitCode -ne 0) { throw "Self-test failed with code $($p.ExitCode)" }
 
+      # Optional: if the account's artifact storage is full, the build still carries on.
       - name: Keep the self-test results
+        continue-on-error: true
         if: always()
         uses: actions/upload-artifact@v4
         with:
