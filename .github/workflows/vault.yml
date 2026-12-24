@@ -1,7 +1,9 @@
 name: Vault checks
 
-# Proves the Vault lock and its Windows storage on a real Windows PC, from the vault
-# branch, without touching the Security Audit release. Runs on every push to the branch.
+# Proves the Vault lock and its Windows storage on a real Windows PC, builds the Vault
+# exe, and draws every screen — all from the vault branch, WITHOUT touching the Security
+# Audit release. The built app and the screenshots are kept as downloads on the run's
+# page, for a private test before anything ships.
 on:
   push:
     branches: [vault]
@@ -24,7 +26,7 @@ jobs:
       - name: Install packages
         run: |
           python -m pip install --upgrade pip
-          python -m pip install -r requirements.txt pytest
+          python -m pip install -r requirements.txt pyinstaller pytest
 
       - name: Lock tests
         env:
@@ -33,3 +35,45 @@ jobs:
 
       - name: Prove the vault storage on this Windows PC
         run: python -m secaudit.vault.selftest
+
+      - name: Build the exes (Security Audit + Vault)
+        run: pyinstaller --noconfirm --clean secaudit.spec
+
+      - name: Check both exes are in the build
+        run: |
+          foreach ($f in "Security Audit.exe", "Vault.exe") {
+            if (-not (Test-Path "dist\Security Audit\$f")) { throw "Build is missing $f" }
+          }
+          "Both exes present"
+
+      - name: Draw every Vault screen
+        timeout-minutes: 6
+        run: |
+          $exe = "dist\Security Audit\Vault.exe"
+          $p = Start-Process -FilePath $exe -ArgumentList "--shots","$env:RUNNER_TEMP\vault-screens" -PassThru
+          $null = $p.Handle
+          if (-not $p.WaitForExit(240000)) { $p.Kill(); throw "Drawing screens hung" }
+          if ($p.ExitCode -ne 0) { throw "Drawing screens failed with code $($p.ExitCode)" }
+          Get-ChildItem "$env:RUNNER_TEMP\vault-screens" | Select-Object Name, Length
+
+      - name: Keep the screenshots
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: vault-screens
+          path: ${{ runner.temp }}\vault-screens
+          if-no-files-found: ignore
+
+      - name: Zip the test build (not a release)
+        run: |
+          Remove-Item "dist\Security Audit\Audit data" -Recurse -Force -ErrorAction SilentlyContinue
+          Compress-Archive -Path "dist\Security Audit" -DestinationPath Vault-TEST-build.zip
+
+      - name: Keep the test build
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: vault-test-build
+          path: Vault-TEST-build.zip
+          if-no-files-found: ignore

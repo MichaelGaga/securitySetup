@@ -83,6 +83,16 @@ def main() -> int:
         assert "OLD-LAPTOP" not in [m["name"] for m in s2.file["members"]]
         lines.append(f"Device removal rotated the key (gen {before} -> {s2.file['gen']})")
 
+        # recovery: a brand-new PC (no device keys) opens the vault with the recovery key.
+        # It first shows the device list to recognise, then enrols itself.
+        os.environ["SECAUDIT_VAULT_DIR"] = os.path.join(work, "local2")
+        store._SESSION_PW = None
+        names = store.recovery_preview(sync, recovery)
+        assert "CI-PC" in names, "recovery didn't list the known device"
+        s3 = store.recover(recovery, "new-pass-123456", "RECOVERED-PC", sync)
+        assert sorted(x["name"] for x in s3.logins()) == ["Google", "Xero"], "recovery lost the logins"
+        lines.append(f"Recovery key set a fresh PC up and read {len(s3.logins())} logins back")
+
         lines.insert(0, "VAULT SELFTEST OK")
         code = 0
     except Exception:

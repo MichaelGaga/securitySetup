@@ -46,6 +46,7 @@ Source: "installed.txt"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
 Name: "{autoprograms}\Security Audit"; Filename: "{app}\Security Audit.exe"
+Name: "{autoprograms}\Vault"; Filename: "{app}\Vault.exe"
 Name: "{autodesktop}\Security Audit"; Filename: "{app}\Security Audit.exe"; Tasks: desktopicon
 
 [Run]
