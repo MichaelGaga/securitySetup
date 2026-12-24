@@ -24,6 +24,9 @@ def main() -> int:
         from . import crypto, secret, store
 
         kind, detail = secret.chip_status()
+        assert kind in ("chip", "windows", "plain"), f"chip_status word is odd: {kind!r}"
+        if secret.IS_WIN:
+            assert kind in ("chip", "windows"), "Windows should never report a plain-file key"
         lines.append(f"Secret storage: {kind} — {detail}")
 
         PW = "whisper-granite-29"

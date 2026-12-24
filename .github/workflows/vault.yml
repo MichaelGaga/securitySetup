@@ -56,6 +56,16 @@ jobs:
           if ($p.ExitCode -ne 0) { throw "Drawing screens failed with code $($p.ExitCode)" }
           Get-ChildItem "$env:RUNNER_TEMP\vault-screens" | Select-Object Name, Length
 
+      - name: Check the Security screen reads the protection right
+        timeout-minutes: 4
+        run: |
+          $exe = "dist\Security Audit\Vault.exe"
+          $p = Start-Process -FilePath $exe -ArgumentList "--check" -PassThru
+          $null = $p.Handle
+          if (-not $p.WaitForExit(150000)) { $p.Kill(); throw "Chip check hung" }
+          if ($p.ExitCode -ne 0) { throw "Chip check failed (Security screen wording wrong)" }
+          "Chip check passed"
+
       - name: Keep the screenshots
         if: always()
         continue-on-error: true

@@ -75,7 +75,7 @@ class Bridge(QObject):
             return json.dumps({
                 "screen": screen,
                 "version": __version__,
-                "chip": secret.chip_status(),
+                "chip": secret.chip_status()[0],   # just the word: 'chip' | 'windows' | 'plain'
                 "device_name": cfg.get("device_name", ""),
                 "sync_dir": cfg.get("sync_dir", ""),
                 "joining": store.is_joining(),

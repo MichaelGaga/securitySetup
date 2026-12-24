@@ -62,7 +62,66 @@ def _shots(out_dir: str) -> int:
     return 0
 
 
+def _check() -> int:
+    """Feed each protection state to the Security screen and confirm it says the right thing.
+    Catches the bug where the state was sent as a pair and every case fell through to the
+    'plain file' wording."""
+    from PySide6.QtCore import QEventLoop, QTimer
+    from PySide6.QtWidgets import QApplication
+
+    from .window import Window
+
+    app = QApplication.instance() or QApplication(sys.argv)
+    win = Window()
+    win.resize(1360, 900)
+    win.show()
+
+    def wait(cond, secs):
+        end = time.time() + secs
+        while time.time() < end and not cond():
+            app.processEvents(QEventLoop.AllEvents, 100)
+            time.sleep(0.02)
+        return cond()
+
+    ready = {}
+    t = QTimer()
+    t.timeout.connect(lambda: win.view.page().runJavaScript("window.shot ? 'ok' : ''", 0, lambda r: ready.__setitem__("r", r)))
+    t.start(250)
+    if not wait(lambda: ready.get("r") == "ok", 40):
+        print("CHIP CHECK FAILED: screens didn't load")
+        return 1
+    t.stop()
+
+    # value fed as S.chip -> (phrase it MUST contain, phrase it must NOT contain)
+    cases = [
+        ("chip",      "chip (TPM)",      "plain file"),
+        ("windows",   "Windows is protecting", "plain file"),
+        ("plain",     "plain file",      None),
+        ("__pair__",  "couldn't check",  "plain file"),   # the old bug: an unexpected value
+    ]
+    bad = []
+    for value, must, mustnot in cases:
+        js = ("window.shot('security');"
+              + ("S.chip=['windows','x'];" if value == "__pair__" else f"S.chip='{value}';")
+              + "renderPage();"
+              + "document.querySelector('#main').innerText")
+        got = {}
+        win.view.page().runJavaScript(js, 0, lambda r: got.__setitem__("t", r or ""))
+        wait(lambda: "t" in got, 10)
+        text = got.get("t", "")
+        if must not in text or (mustnot and mustnot in text):
+            bad.append(f"{value}: got {text[:120]!r}")
+    win.close()
+    if bad:
+        print("CHIP CHECK FAILED:\n  " + "\n  ".join(bad))
+        return 1
+    print("CHIP CHECK OK: chip, windows, plain and an unknown value all read correctly")
+    return 0
+
+
 def main() -> int:
+    if "--check" in sys.argv:
+        return _check()
     if "--shots" in sys.argv:
         i = sys.argv.index("--shots")
         target = sys.argv[i + 1] if i + 1 < len(sys.argv) else os.environ.get("VAULT_SHOTS_DIR", "vault-screens")

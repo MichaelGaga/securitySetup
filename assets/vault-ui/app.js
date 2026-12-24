@@ -156,12 +156,14 @@ function renderUnlock() {
 
 /* ---- the main vault shell --------------------------------------------- */
 function renderShell() {
-  const chipS = S.chip || 'plain';
+  const chipS = S.chip || '';
   const chip = chipS === 'chip'
     ? `<div class="chip">${svg('chip')}<div>This PC's security chip is guarding your vault.</div></div>`
     : chipS === 'windows'
     ? `<div class="chip">${svg('shield')}<div>Windows is guarding your vault on this PC (no security chip found).</div></div>`
-    : `<div class="chip warn">${svg('warn')}<div>Your vault key is in a plain file on this PC.</div></div>`;
+    : chipS === 'plain'
+    ? `<div class="chip warn">${svg('warn')}<div>Your vault key is in a plain file (test build only).</div></div>`
+    : `<div class="chip warn">${svg('warn')}<div>Vault couldn't check how this PC is protected.</div></div>`;
   const nav = [['passwords', 'key', 'Passwords'], ['generator', 'gen', 'Generator'],
                ['devices', 'device', 'Devices'], ['sync', 'cloud', 'Sync'], ['security', 'shield', 'Security']];
   root().innerHTML = `
@@ -335,10 +337,11 @@ function renderSync(m) {
 
 /* ---- security --------------------------------------------------------- */
 function renderSecurity(m) {
-  const chipS = S.chip || (DEMO ? 'chip' : 'plain');
+  const chipS = S.chip || (DEMO ? 'chip' : '');
   const chipLine = chipS === 'chip' ? 'Your PC\'s security chip (TPM) is holding this PC\'s secret.'
     : chipS === 'windows' ? 'Windows is protecting this PC\'s secret (no security chip found).'
-    : 'This PC has no hardware protection, so the key sits in a plain file.';
+    : chipS === 'plain' ? 'No hardware protection on this PC, so the key sits in a plain file (test build only).'
+    : 'Vault couldn\'t check how this PC is protected.';
   m.innerHTML = `<div class="head"><div><h1>Security</h1><p>How this vault is protected.</p></div></div>
     <div class="maxw">
       <div class="card">${svg('chip')}<div class="grow"><div class="t">This PC's lock</div><div class="s">${esc(chipLine)}</div></div></div>
