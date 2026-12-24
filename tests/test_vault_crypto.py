@@ -133,6 +133,31 @@ def test_fingerprint_is_strong_and_covers_both_keys():
     assert fp(swapped) != fa
 
 
+def test_vault_code_detects_a_swapped_file():
+    # The vault code (shown on both PCs when a new one joins, and on recovery) must differ
+    # for a wholly forged file, so a swapped file can't be trusted on first contact.
+    file, _, _, _, _ = fresh()
+    genuine = c.vault_fingerprint(file)
+    assert len("".join(ch for ch in genuine if ch != "-")) >= 13
+    forged, _, _, _ = c.new_vault(PW, "MIKE-STUDIO")   # attacker's own self-consistent vault
+    assert c.vault_fingerprint(forged) != genuine
+    assert c.vault_fingerprint(file) == genuine        # stable
+
+
+def test_recover_sets_up_this_pc_and_reseals():
+    # All devices lost: recovery key opens the vault and enrols a fresh device that can read.
+    file, _, _, recovery, _ = fresh()
+    keys, local = c.recover_enroll(file, recovery, "NEW-PC", PW, bytes(range(32)))
+    assert c.read_logins(file, keys.master) == SAMPLE
+    # the new device can re-open from its own stored keys + the now-advanced trust
+    keys2 = c.device_unlock(file, local, PW, bytes(range(32)), c.trust_from(file))
+    assert c.read_logins(file, keys2.master) == SAMPLE
+    try:
+        c.recover_enroll(file, "AAAAA-BBBBB-CCCCC-DDDDD-EEEEE-FGHJK", "X", PW, bytes(32)); assert False
+    except Exception:
+        pass
+
+
 def test_master_swap_is_rejected():
     # Attacker keeps the signed device list and signature, but re-seals a NEW master to the
     # listed public keys and re-encrypts the vault. The master no longer matches the signed

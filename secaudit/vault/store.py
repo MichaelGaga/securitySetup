@@ -150,18 +150,28 @@ def pending_requests(session: Session) -> List[Dict]:
             for r in session.file.get("requests", [])]
 
 
-def approve(session: Session, req_id: str) -> None:
-    """On an unlocked PC, after the user confirms the fingerprint matches."""
+def approve(session: Session, req_id: str) -> str:
+    """On an unlocked PC, after the user confirms the fingerprint matches. Returns the vault
+    code for the person to read out to the new PC, so it confirms it's joining this vault."""
     req = next(r for r in session.file.get("requests", []) if r["req_id"] == req_id)
     crypto.approve_join(session.file, session.keys, req)
     _set_trusted(crypto.trust_from(session.file))
     _write_file(session.sync_dir, session.file)
+    return crypto.vault_fingerprint(session.file)
 
 
-def finish_join(password: str) -> Session:
-    """On the new PC once it's been approved."""
+def _norm_code(s: str) -> str:
+    return "".join(ch for ch in (s or "").upper() if ch.isalnum())
+
+
+def finish_join(password: str, vault_code: str) -> Session:
+    """On the new PC once it's been approved. vault_code is what the approving PC showed;
+    confirming it means this PC is joining the same vault, not a swapped file."""
     pend = json.loads(_local().joinpath("pending.json").read_text())
     file = _read_file(pend["sync_dir"])
+    if _norm_code(crypto.vault_fingerprint(file)) != _norm_code(vault_code):
+        raise ValueError("The vault code doesn't match the one on your other PC. "
+                         "This PC may be seeing a different file, so it wasn't set up.")
     keys, local = crypto.finish_join(file, crypto._ub(pend["x"]), crypto._ub(pend["s"]),
                                      password, crypto._ub(pend["secret"]))
     secret.save(crypto._ub(pend["secret"]))
@@ -172,6 +182,31 @@ def finish_join(password: str) -> Session:
     global _SESSION_PW
     _SESSION_PW = password
     return Session(keys, file, pend["sync_dir"])
+
+
+def recovery_preview(sync_dir: str, recovery_key: str) -> List[str]:
+    """All devices lost: check the recovery key opens this vault and return the device names
+    in it, so the person can confirm they recognise them before this PC trusts the file.
+    Raises if the key is wrong or the file is tampered."""
+    file = _read_file(sync_dir)
+    crypto.recovery_unlock(file, recovery_key)   # raises on a wrong key or a tampered file
+    return [m["name"] for m in file["members"]]
+
+
+def recover(recovery_key: str, password: str, device_name: str, sync_dir: str) -> Session:
+    """All devices lost (or this PC's chip key gone): open with the recovery key and set
+    THIS PC up as a fresh device. Call only after recovery_preview and the person's OK."""
+    file = _read_file(sync_dir)
+    sec = os.urandom(32)
+    keys, local = crypto.recover_enroll(file, recovery_key, device_name, password, sec)
+    secret.save(sec)
+    _keyblob_path().write_text(json.dumps(local))
+    _set_config({"sync_dir": sync_dir, "device_name": device_name})
+    _set_trusted(crypto.trust_from(file))
+    _write_file(sync_dir, file)
+    global _SESSION_PW
+    _SESSION_PW = password
+    return Session(keys, file, sync_dir)
 
 
 def remove_device(session: Session, device_id: str) -> None:

@@ -105,6 +105,19 @@ def fingerprint(pub: bytes, spub: bytes) -> str:
     return "-".join(s[i:i + 4] for i in range(0, 14, 4)).rstrip("-")
 
 
+def vault_fingerprint(file: Dict) -> str:
+    """A short code over the SIGNED device list and its signature. Shown on both the
+    approving PC and the joining (or recovering) PC so the person confirms they're looking
+    at the same vault before the new PC trusts it. This closes the first-trust gap: on
+    join and recovery the file is accepted with verify(file, None), so a wholly forged
+    but self-consistent file would otherwise pass. If a file was swapped, this code won't
+    match the one on the PC that did the approving."""
+    body = _canon(file) + _ub(file.get("roster_sig", {}).get("sig", "") or _b(b""))
+    n = int.from_bytes(hashlib.sha256(b"vault-vfp" + body).digest()[:9], "big")
+    s = _b32(n, 14)
+    return "-".join(s[i:i + 4] for i in range(0, 14, 4)).rstrip("-")
+
+
 # ---- a device's private keys, locked at rest on the device --------------
 
 def _device_local(xpriv: X25519PrivateKey, spriv: Ed25519PrivateKey, password: str, device_secret: bytes) -> Dict:
@@ -300,6 +313,23 @@ def finish_join(file: Dict, x_priv: bytes, s_priv: bytes, password: str, device_
             keys = Keys(master, m["id"], xpriv, spriv)
             return keys, _device_local(xpriv, spriv, password, device_secret)
     raise ValueError("This device hasn't been approved yet.")
+
+
+def recover_enroll(file: Dict, code: str, device_name: str, password: str,
+                   device_secret: bytes) -> Tuple[Keys, Dict]:
+    """All devices lost: open with the recovery key and set THIS PC up as a fresh device.
+    The recovery key signs the new roster (it's a trust root the person physically holds).
+    Returns (Keys, local blob to store). Caller should first show the device list from the
+    file and have the person confirm they recognise it (see store.recovery_preview)."""
+    master, rs = recovery_unlock(file, code)
+    xpriv, spriv = X25519PrivateKey.generate(), Ed25519PrivateKey.generate()
+    did = secrets.token_hex(8)
+    file["members"].append({"id": did, "name": device_name,
+                            "pub": _b(_xpub(xpriv.public_key())), "spub": _b(_spub(spriv.public_key())),
+                            "sealed": seal_to(_xpub(xpriv.public_key()), master)})
+    file["gen"] = int(file["gen"]) + 1
+    _sign_roster(file, "recovery", rs)
+    return Keys(master, did, xpriv, spriv), _device_local(xpriv, spriv, password, device_secret)
 
 
 def remove_device(file: Dict, keys: Keys, device_id: str) -> None:
