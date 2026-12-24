@@ -1,7 +1,6 @@
 """Checks GitHub for a newer Security Audit and updates this copy in place.
 
-The same idea as FileBox's updater. The code's own repo is private, so new versions are read from the
-public installers repo. This has nothing to do with scanning: it only asks for the newest version number,
+The same idea as FileBox's updater. New versions are read from this repo's Latest release. This has nothing to do with scanning: it only asks for the newest version number,
 and sends nothing about this PC or its audits.
 Installed copy: downloads the new Setup exe, runs it silently into the same folder once the app has closed,
 then opens it again. Unzipped copy: downloads the new zip and copies it over this folder instead.
@@ -25,7 +24,7 @@ from typing import Callable
 from . import __version__
 
 APP, EXE = "Security Audit", "Security Audit.exe"
-REPO, TAG = "MichaelGaga/app-installers", "security-audit"
+REPO, TAG = "MichaelGaga/securitySetup", "latest"
 SETUP, ZIP = "Security-Audit-Setup", "Security-Audit-Windows"   # how the downloads' names start
 API = f"https://api.github.com/repos/{REPO}/releases/tags/{TAG}"
 DOWNLOADS = f"https://github.com/{REPO}/releases/download/"
