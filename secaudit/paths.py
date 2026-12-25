@@ -23,6 +23,11 @@ def resource(name: str) -> Path:
     return base / "assets" / name
 
 
+def is_vault_test() -> bool:
+    """True for the separate Vault test build (its installer drops this marker)."""
+    return (app_dir() / "vault-test.txt").exists()
+
+
 def installed() -> bool:
     """True when this copy came from Security-Audit-Setup.exe (it leaves this file)."""
     return (app_dir() / "installed.txt").exists()

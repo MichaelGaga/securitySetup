@@ -1,0 +1,108 @@
+name: Vault checks
+
+# Proves the Vault lock and its Windows storage on a real Windows PC, builds the Vault
+# exe, and draws every screen — all from the vault branch, WITHOUT touching the Security
+# Audit release. The built app and the screenshots are kept as downloads on the run's
+# page, for a private test before anything ships.
+on:
+  push:
+    branches: [vault]
+  workflow_dispatch:
+
+permissions:
+  contents: write           # to publish the test installer on the vault-test pre-release
+
+jobs:
+  vault:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install packages
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt pyinstaller pytest
+
+      - name: Lock tests
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: python -m pytest tests/test_vault_crypto.py tests/test_vault_store.py -q
+
+      - name: Prove the vault storage on this Windows PC
+        run: python -m secaudit.vault.selftest
+
+      - name: Build the exes (Security Audit + Vault)
+        run: pyinstaller --noconfirm --clean secaudit.spec
+
+      - name: Check both exes are in the build
+        run: |
+          foreach ($f in "Security Audit.exe", "Vault.exe") {
+            if (-not (Test-Path "dist\Security Audit\$f")) { throw "Build is missing $f" }
+          }
+          "Both exes present"
+
+      - name: Draw every Vault screen
+        timeout-minutes: 6
+        run: |
+          $exe = "dist\Security Audit\Vault.exe"
+          $p = Start-Process -FilePath $exe -ArgumentList "--shots","$env:RUNNER_TEMP\vault-screens" -PassThru
+          $null = $p.Handle
+          if (-not $p.WaitForExit(240000)) { $p.Kill(); throw "Drawing screens hung" }
+          if ($p.ExitCode -ne 0) { throw "Drawing screens failed with code $($p.ExitCode)" }
+          Get-ChildItem "$env:RUNNER_TEMP\vault-screens" | Select-Object Name, Length
+
+      - name: Check the Security screen reads the protection right
+        timeout-minutes: 4
+        run: |
+          $exe = "dist\Security Audit\Vault.exe"
+          $p = Start-Process -FilePath $exe -ArgumentList "--check" -PassThru
+          $null = $p.Handle
+          if (-not $p.WaitForExit(150000)) { $p.Kill(); throw "Chip check hung" }
+          if ($p.ExitCode -ne 0) { throw "Chip check failed (Security screen wording wrong)" }
+          "Chip check passed"
+
+      - name: Keep the screenshots
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: vault-screens
+          path: ${{ runner.temp }}\vault-screens
+          if-no-files-found: ignore
+
+      - name: Zip the test build (not a release)
+        run: |
+          Remove-Item "dist\Security Audit\Audit data" -Recurse -Force -ErrorAction SilentlyContinue
+          Compress-Archive -Path "dist\Security Audit" -DestinationPath Vault-TEST-build.zip
+
+      - name: Keep the test build
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: vault-test-build
+          path: Vault-TEST-build.zip
+          if-no-files-found: ignore
+
+      # A real one-click installer, built as a SEPARATE app (own id, name, folder) so it
+      # installs alongside the real Security Audit and never touches it.
+      - name: Build the test installer
+        run: |
+          $ver = (Select-String -Path secaudit\__init__.py -Pattern '__version__ = "([^"]+)"').Matches[0].Groups[1].Value
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress | Out-Null }
+          & $iscc /Q "/DTestBuild=1" "/DAppVersion=$ver-vault-test" "/DAppId={{761698E4-9090-4512-BADD-569766E08164}" "/DAppName=Security Audit (Vault Test)" "/DDirName=Security Audit Vault Test" "/DOutputBase=Security-Audit-Vault-Test-Setup" installer\SecurityAudit.iss
+          if ($LASTEXITCODE -ne 0) { throw "Installer build failed" }
+          Get-Item dist\Security-Audit-Vault-Test-Setup.exe | Select-Object Name, Length
+
+      - name: Put the installer on the vault-test pre-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $date = Get-Date -Format "dd-MMM-yyyy"
+          gh release delete vault-test --yes --cleanup-tag 2>$null
+          gh release create vault-test dist\Security-Audit-Vault-Test-Setup.exe --prerelease --target vault --title "Vault test build - $date" --notes "TEST BUILD of the Vault password manager, from the vault branch. It installs as a separate app alongside your real Security Audit (own folder, own Start-menu entry), so it won't touch your working copy. After installing, open Security Audit (Vault Test) and press Open Vault. Use made-up logins only for now. Remove it any time from Settings > Apps > Security Audit (Vault Test). This is not a release; the real app on the Latest release is unchanged."

@@ -236,6 +236,23 @@ class Bridge(QObject):
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder)))
 
     @Slot()
+    def openVault(self) -> None:
+        """Launch the separate Vault app. Security Audit itself stays read-only; the vault
+        is its own program next to this one, or run_vault.py when running from source."""
+        import subprocess
+        import sys
+        from pathlib import Path
+        if getattr(sys, "frozen", False):
+            target = Path(sys.executable).resolve().parent / ("Vault.exe" if sys.platform == "win32" else "Vault")
+            if not target.exists():
+                self.toast.emit("Vault isn't installed next to Security Audit.")
+                return
+            subprocess.Popen([str(target)], close_fds=True)
+        else:
+            root = Path(__file__).resolve().parents[1]
+            subprocess.Popen([sys.executable, str(root / "run_vault.py")], close_fds=True)
+
+    @Slot()
     def importScan(self) -> None:
         path, _ = QFileDialog.getOpenFileName(self.window, "Import scan results", str(self.store.root), "Scan results (*.json)")
         if not path:

@@ -286,3 +286,8 @@ table.t{width:100%;border-collapse:collapse;border:1px solid var(--line);backgro
 .plist{display:flex;flex-direction:column;gap:16px}
 .pills.ports span{font-family:ui-monospace,monospace;font-size:13px}
 .pills.ports span.new{border-color:var(--blue);color:var(--blue);font-weight:600}
+
+/* Open Vault: a clear button under the nav, not a tucked-away link */
+.vault-open{all:unset;box-sizing:border-box;cursor:pointer;width:100%;display:flex;align-items:center;gap:14px;min-height:50px;margin:10px 0 2px;padding:0 20px;border-radius:4px;background:var(--blue);color:#fff;font:600 16px Inter,sans-serif;box-shadow:0 6px 14px rgba(21,80,232,.24);transition:background .18s,transform .18s,box-shadow .18s}
+.vault-open:hover{background:var(--blue-dk);transform:translateY(-1px);box-shadow:0 9px 20px rgba(21,80,232,.3)}
+.vault-open svg{width:21px;height:21px;flex:0 0 21px}

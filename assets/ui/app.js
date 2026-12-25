@@ -634,6 +634,7 @@ document.addEventListener('click', (e) => {
 $('auditing').addEventListener('click', () => openModal('client'));
 $('guideBtn').addEventListener('click', () => { guideSkip = new Set(); guideOn = true; api.guide('restart'); guideTick(); });
 $('folderBtn').addEventListener('click', () => api.openFolder('data'));
+$('openVaultBtn').addEventListener('click', () => api.openVault());
 $('veil').addEventListener('click', (e) => { if (e.target.id === 'veil') closeModal(); });
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') closeModal();

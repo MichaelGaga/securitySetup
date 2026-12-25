@@ -9,7 +9,7 @@ from PySide6.QtWidgets import QMainWindow
 
 from . import APP_NAME
 from .bridge import Bridge
-from .paths import resource
+from .paths import is_vault_test, resource
 from .store import Store
 from .update_link import UpdateLink
 
@@ -17,7 +17,7 @@ from .update_link import UpdateLink
 class Window(QMainWindow):
     def __init__(self, store: Store):
         super().__init__()
-        self.setWindowTitle(APP_NAME)
+        self.setWindowTitle(APP_NAME + (" \u2014 Vault Test" if is_vault_test() else ""))
         self.setWindowIcon(QIcon(str(resource("icon.png"))))
         self.resize(1520, 960)
         self.setMinimumSize(1100, 700)
