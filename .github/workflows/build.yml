@@ -32,6 +32,13 @@ jobs:
       - name: Build the exe
         run: pyinstaller --noconfirm --clean secaudit.spec
 
+      - name: Check Vault shipped with Security Audit
+        run: |
+          foreach ($f in "Security Audit.exe", "Vault.exe") {
+            if (-not (Test-Path "dist\Security Audit\$f")) { throw "Build is missing $f" }
+          }
+          "Security Audit.exe and Vault.exe both present (so an update brings Vault too)"
+
       # Runs a real, read-only scan of the build machine and its network, makes a report
       # and draws every screen. Results are kept as a download on the run's page.
       - name: Self-test the built app on real data
@@ -133,4 +140,4 @@ jobs:
           $ver = (Select-String -Path secaudit\__init__.py -Pattern '__version__ = "([^"]+)"').Matches[0].Groups[1].Value
           $date = Get-Date -Format "dd-MMM-yyyy"
           gh release delete latest --yes --cleanup-tag 2>$null
-          gh release create latest dist\Security-Audit-Setup.exe dist\Security-Audit-Pentest-Setup.exe Security-Audit-Windows.zip --title "Security Audit $ver - built $date" --notes "Threat Detection is included in the main app. Run a new scan to review signs of mining, data collection, suspicious startup tasks, unusual connections and other activity. Matches need review and the checks can miss hidden activity.`n`nSecurity-Audit-Setup.exe installs it on this PC with a Start menu shortcut, an optional desktop icon and an uninstaller (Settings > Apps). Security-Audit-Windows.zip is the portable copy: unzip and run Security Audit.exe, or copy the folder to a USB stick to audit several PCs, and results collect in its Audit data folder.`n`nSecurity-Audit-Pentest-Setup.exe is an optional add-on. Install it and open the app to get a Pentest tab that actively checks for weak setups on your network (open admin pages, old encryption, anonymous file access). It changes nothing, tries no passwords and breaks into nothing, and asks you to confirm you own or have permission for the network first. Uninstall it (Settings > Apps) to hide the tab again."
+          gh release create latest dist\Security-Audit-Setup.exe dist\Security-Audit-Pentest-Setup.exe Security-Audit-Windows.zip --title "Security Audit $ver - built $date" --notes "Vault, a password manager, is now included. Open Security Audit and press Open Vault in the left menu. It keeps your logins in one scrambled file in your Google Drive, locked to your PC with your password and its security chip (TPM), or Windows' own protection where there's no chip. The audit side stays read-only; Vault is its own window.`n`nThreat Detection is included in the main app. Run a new scan to review signs of mining, data collection, suspicious startup tasks, unusual connections and other activity. Matches need review and the checks can miss hidden activity.`n`nSecurity-Audit-Setup.exe installs it on this PC with a Start menu shortcut, an optional desktop icon and an uninstaller (Settings > Apps). Security-Audit-Windows.zip is the portable copy: unzip and run Security Audit.exe, or copy the folder to a USB stick to audit several PCs, and results collect in its Audit data folder.`n`nSecurity-Audit-Pentest-Setup.exe is an optional add-on. Install it and open the app to get a Pentest tab that actively checks for weak setups on your network (open admin pages, old encryption, anonymous file access). It changes nothing, tries no passwords and breaks into nothing, and asks you to confirm you own or have permission for the network first. Uninstall it (Settings > Apps) to hide the tab again."
